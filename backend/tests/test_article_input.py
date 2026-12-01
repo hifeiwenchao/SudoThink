@@ -1,5 +1,6 @@
 """Article validation boundaries use real SQLite persistence."""
 import unittest
+from datetime import datetime, timezone
 from pydantic import ValidationError as PydanticValidationError
 from tests import test_site_content as fixtures
 from app.api import article
@@ -9,6 +10,18 @@ from app.schemas.article import ArticleCreateIn, ArticleUpdateIn
 
 
 class ArticleSchemaTests(unittest.TestCase):
+    def test_publication_time_requires_timezone_and_normalizes_to_utc(self):
+        for schema in (ArticleCreateIn, ArticleUpdateIn):
+            payload = {"title": "Title", "content": "Body"}
+            value = schema(**payload, published_at="2025-01-02T12:30:45+08:00").published_at
+            self.assertEqual(value, datetime(2025, 1, 2, 4, 30, 45, tzinfo=timezone.utc))
+            self.assertIs(value.tzinfo, timezone.utc)
+            for invalid in ("2025-01-02T12:30:45", "not-a-date", "2025-02-30T00:00:00Z"):
+                with self.subTest(schema=schema, value=invalid), self.assertRaises(PydanticValidationError):
+                    schema(**payload, published_at=invalid)
+        with self.assertRaises(PydanticValidationError):
+            ArticleUpdateIn(published_at=None)
+
     def test_create_and_update_validate_title_lengths_and_safe_cover(self):
         invalid = ({"title": " \n\t"}, {"title": ""}, {"title": "t" * 256},
                    {"summary": "s" * 513}, {"cover": "https://example.com/" + "c" * 500})
@@ -40,6 +53,44 @@ class ArticleInputApiTests(unittest.IsolatedAsyncioTestCase):
     asyncTearDown = fixtures.SiteContentTests.asyncTearDown
     request = fixtures.SiteContentTests.request
     data = fixtures.SiteContentTests.data
+
+    async def test_publication_time_edit_persists_and_omission_preserves_value(self):
+        created = self.data(await article.create_article(self.request(self.admin, {
+            "title": "Published", "content": "Body", "is_published": True,
+            "published_at": "2025-01-02T12:30:45+08:00",
+        })))
+        self.assertEqual(created["published_at"], "2025-01-02T04:30:45+00:00")
+        edited = self.data(await article.update_article(self.request(self.admin, {
+            "published_at": "2024-03-04T15:16:17+08:00",
+        }), created["id"]))
+        self.assertEqual(edited["published_at"], "2024-03-04T07:16:17+00:00")
+        self.assertEqual(edited["created_at"], created["created_at"])
+        persisted = await Article.get(id=created["id"])
+        self.assertEqual(persisted.published_at.isoformat(), edited["published_at"])
+        renamed = self.data(await article.update_article(self.request(self.admin, {"title": "Renamed"}), created["id"]))
+        self.assertEqual(renamed["published_at"], edited["published_at"])
+        with self.assertRaises(ValidationError):
+            await article.update_article(self.request(self.admin, {"published_at": None}), created["id"])
+        await persisted.refresh_from_db()
+        self.assertEqual(persisted.published_at.isoformat(), edited["published_at"])
+
+    async def test_default_time_and_explicit_draft_time_survive_publication(self):
+        default = self.data(await article.create_article(self.request(self.admin, {
+            "title": "Default", "content": "Body", "is_published": True,
+        })))
+        self.assertIsNotNone(default["published_at"])
+        draft = self.data(await article.create_article(self.request(self.admin, {
+            "title": "Draft", "content": "Body", "published_at": "2020-01-01T00:00:00Z",
+        })))
+        self.assertFalse(draft["is_published"])
+        published = self.data(await article.update_article(self.request(self.admin, {"is_published": True}), draft["id"]))
+        self.assertEqual(published["published_at"], "2020-01-01T00:00:00+00:00")
+        untimed = self.data(await article.create_article(self.request(self.admin, {
+            "title": "Untimed", "content": "Body", "published_at": None,
+        })))
+        self.assertIsNone(untimed["published_at"])
+        published = self.data(await article.update_article(self.request(self.admin, {"is_published": True}), untimed["id"]))
+        self.assertIsNotNone(published["published_at"])
 
     async def test_invalid_create_update_raise_422_without_mutation(self):
         saved = await Article.create(title="Saved", slug="saved", summary="Keep", content="Body", author=self.admin)

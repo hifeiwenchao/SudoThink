@@ -37,8 +37,9 @@ const article = (id: number) => ({ id, title: `服务器${id}`, summary: '', con
 async function settle() { await flushPromises(); await nextTick(); await flushPromises(); await nextTick() }
 async function mount(id: number | null = null, userId = 1, detail: (id: number) => Promise<any> = async (id) => article(id)) {
   setSession(`token-${userId}`, { id: userId, is_admin: true } as any)
-  const state = { route: reactive({ params: { id: id ? String(id) : undefined } }), router: { replace: async () => {}, push: async () => {} }, detail,
-    save: async (payload: any) => ({ ...article(id || 8), ...payload }), warnings: [] as string[], leave: null as any, update: null as any }
+  const saves: any[] = []
+  const state = { saves, route: reactive({ params: { id: id ? String(id) : undefined } }), router: { replace: async () => {}, push: async () => {} }, detail,
+    save: async (payload: any) => { saves.push(payload); return { ...article(id || 8), ...payload } }, warnings: [] as string[], leave: null as any, update: null as any }
   Object.assign(globalThis, { __editor: state })
   const container = document.createElement('div'); document.body.append(container)
   const app = createApp(Editor); app.use(ElementPlus)
@@ -118,4 +119,59 @@ test('collapsing publish settings retains metadata and leaves draft actions avai
   assert.equal(view.state.form.cover, 'https://example.com/cover.jpg')
   assert.equal(view.state.isDirty, false)
   view.unmount()
+})
+
+test('publication date loads in local time and an edited picker value saves as UTC ISO', async () => {
+  window.localStorage.clear()
+  const original = '2024-06-01T03:04:05+08:00'
+  const view = await mount(2, 1, async (id) => ({ ...article(id), is_published: true, published_at: original }))
+  assert.equal(view.state.form.published_at, String(Date.parse(original)))
+  const picker = view.container.querySelector<HTMLInputElement>('.el-date-editor input')!
+  assert.ok(picker, 'publication date must have an editable datetime picker')
+  picker.value = '2023-02-03 04:05:06'
+  picker.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  picker.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+  await settle()
+  const expected = new Date(2023, 1, 3, 4, 5, 6).toISOString()
+  assert.equal(Number(view.state.form.published_at), Date.parse(expected))
+  view.state.flushDraft()
+  assert.equal(Number(readArticleDraft(1, 2)?.form.published_at), Date.parse(expected))
+  await view.state.submit(true)
+  assert.equal(view.saves.length, 1)
+  assert.equal(view.saves[0].published_at, expected)
+  assert.equal(view.saves[0].is_published, true)
+  assert.equal(view.state.form.published_at, String(Date.parse(expected)))
+  assert.equal(view.state.isDirty, false)
+  view.unmount()
+})
+test('an untouched new publication omits the date so the server chooses the first publish time', async () => {
+  window.localStorage.clear()
+  const view = await mount()
+  view.state.form.title = '新文章'
+  view.state.form.content = '<p>新正文</p>'
+  assert.equal(view.state.form.published_at, '')
+  await view.state.submit(true)
+  assert.equal(view.saves.length, 1)
+  assert.equal(Object.hasOwn(view.saves[0], 'published_at'), false)
+  view.unmount()
+})
+test('publication date survives local recovery and legacy drafts preserve the server date', async () => {
+  window.localStorage.clear()
+  const original = '2024-01-01T00:00:00Z'
+  const edited = String(Date.parse('2022-07-01T00:00:00Z'))
+  writeArticleDraft(1, 2, { ...form, published_at: edited }, 'old-server')
+  const view = await mount(2, 1, async (id) => ({ ...article(id), published_at: original }))
+  view.state.recoverDraft()
+  assert.equal(view.state.form.published_at, edited)
+  await view.state.submit(false)
+  assert.equal(view.saves[0].published_at, '2022-07-01T00:00:00.000Z')
+  assert.equal(view.saves[0].is_published, false)
+  view.unmount()
+  writeArticleDraft(1, 2, form, 'legacy-server')
+  const legacy = await mount(2, 1, async (id) => ({ ...article(id), published_at: original }))
+  legacy.state.recoverDraft()
+  assert.equal(legacy.state.form.published_at, String(Date.parse(original)))
+  await legacy.state.submit(false)
+  assert.equal(legacy.saves[0].published_at, '2024-01-01T00:00:00.000Z')
+  legacy.unmount()
 })
