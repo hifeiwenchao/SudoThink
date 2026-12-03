@@ -33,6 +33,11 @@ export interface AdminArticleBrief {
   author: { id: number; username: string }
 }
 
+export interface FeaturedArticlesSettings {
+  featured_article_ids: number[]
+  articles: Pick<AdminArticleBrief, 'id' | 'title' | 'is_published' | 'deleted_at'>[]
+}
+
 export type CommentStatus = 'all' | 'pending' | 'approved' | 'rejected'
 
 export interface CommentFilters {
@@ -83,6 +88,12 @@ export const adminApi = {
     return http.get<unknown, PageResp<AdminArticleBrief>>('/admin/articles', {
       params: { page, size, q, status },
     })
+  },
+  getFeaturedArticles() {
+    return http.get<unknown, FeaturedArticlesSettings>('/admin/articles/featured')
+  },
+  saveFeaturedArticles(ids: number[]) {
+    return http.put<unknown, FeaturedArticlesSettings>('/admin/articles/featured', { featured_article_ids: ids })
   },
   articleDetail(aid: number) {
     return http.get<unknown, Article>(`/admin/articles/${aid}`)

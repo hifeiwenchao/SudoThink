@@ -75,7 +75,7 @@ test('admin contacts load, track edits, save, reload and clear without losing th
     edit('github_url', 'https://github.com/new'); edit('email', 'new@example.com'); edit('x_url', 'https://x.com/new'); edit('facebook_url', 'https://facebook.com/new'); edit('instagram_url', 'https://instagram.com/new')
     await nextTick(); assert.match(view.container.textContent!, /有未保存的修改/)
     await save(); assert.equal(saves.length, 1); assert.equal(saves[0].instagram_url, 'https://instagram.com/new'); assert.equal(saves[0].content, '<p>介绍</p>')
-    assert.deepEqual(saves[0].featured_article_ids, [2, 5]); assert.deepEqual(saves[0].current_projects, stored.current_projects)
+    assert.equal('featured_article_ids' in saves[0], false); assert.deepEqual(saves[0].current_projects, stored.current_projects)
     assert.doesNotMatch(view.container.textContent!, /有未保存的修改/)
     view.unmount(); view = await mount()
     assert.equal((view.container.querySelector('#about-email') as HTMLInputElement).value, 'new@example.com')

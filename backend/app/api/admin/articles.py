@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from sanic import Blueprint, Request
+from pydantic import ValidationError as PydanticValidationError
 
 from app.api.article import _serialize, _positive_query_int, _list_fields
 from app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
@@ -9,6 +10,8 @@ from app.core.response import success
 from app.middlewares.auth import login_required
 from app.models.article import Article
 from app.models.user import User
+from app.models.about import AboutPage
+from app.schemas.featured import FeaturedArticlesIn
 
 bp = Blueprint("admin_articles", url_prefix="")
 
@@ -16,6 +19,33 @@ bp = Blueprint("admin_articles", url_prefix="")
 def _ensure_admin(user: User) -> None:
     if not user.is_admin:
         raise ForbiddenError("admin only")
+
+
+async def _featured_data() -> dict:
+    page = await AboutPage.filter(id=1).values('featured_article_ids')
+    ids = (page[0]['featured_article_ids'] or []) if page else []
+    articles = await Article.filter(id__in=ids).values('id', 'title', 'is_published', 'deleted_at') if ids else []
+    by_id = {item['id']: {**item, 'deleted_at': item['deleted_at'].isoformat() if item['deleted_at'] else None} for item in articles}
+    return {'featured_article_ids': ids, 'articles': [by_id[aid] for aid in ids if aid in by_id]}
+
+
+@bp.get('/articles/featured')
+@login_required
+async def get_featured_articles_admin(request: Request):
+    _ensure_admin(request.ctx.user)
+    return success(await _featured_data())
+
+
+@bp.put('/articles/featured')
+@login_required
+async def save_featured_articles_admin(request: Request):
+    _ensure_admin(request.ctx.user)
+    try:
+        payload = FeaturedArticlesIn.model_validate(request.json)
+    except PydanticValidationError as exc:
+        raise ValidationError(str(exc)) from exc
+    await AboutPage.update_or_create(id=1, defaults={'featured_article_ids': payload.featured_article_ids})
+    return success(await _featured_data(), message='updated')
 
 
 @bp.get("/articles/<aid:int>")

@@ -86,6 +86,7 @@ await schedule_task_once(
 | 公开联系方式 | GET | `/api/about/contacts`（仅五个联系字段，不读取正文） |
 | 首页侧栏 | GET | `/api/about/sidebar`（精选文章与项目动态，不返回原始后台配置） |
 | 编辑关于我 | GET / PUT | `/api/admin/about`（管理员） |
+| 读取 / 保存精选文章 | GET / PUT | `/api/admin/articles/featured`（管理员，仅更新有序精选文章 ID，不覆盖关于我内容） |
 | 公开打赏设置 | GET | `/api/donations` |
 | 读取 / 保存打赏设置 | GET / PUT | `/api/admin/donations`（管理员） |
 | 公开音乐列表 | GET | `/api/music`（未启用或空列表时返回隐藏状态） |
