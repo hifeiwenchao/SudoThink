@@ -1,5 +1,6 @@
 export type ArticleDraftForm = {
   title: string; summary: string; content: string; cover: string
+  published_at?: string
   category_id: number | null; tag_ids: number[]
 }
 export type ArticleDraft = { version: 1; savedAt: string; baseline: string; form: ArticleDraftForm }
@@ -11,6 +12,8 @@ export function readArticleDraft(userId: number, articleId: number | null): Arti
     if (value?.version !== 1 || typeof value.savedAt !== 'string' || !Number.isFinite(Date.parse(value.savedAt))
       || typeof value.baseline !== 'string' || !form
       || !['title', 'summary', 'content', 'cover'].every((name) => typeof form[name] === 'string')
+      || (form.published_at !== undefined && (typeof form.published_at !== 'string'
+        || (form.published_at !== '' && !Number.isFinite(new Date(Number(form.published_at)).getTime()))))
       || !(form.category_id === null || Number.isInteger(form.category_id))
       || !Array.isArray(form.tag_ids) || !form.tag_ids.every(Number.isInteger)) return null
     return value

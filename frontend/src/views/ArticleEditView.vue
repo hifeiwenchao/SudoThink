@@ -38,7 +38,7 @@ const tagOptions = computed(() => {
 })
 const selectedTags = computed(() => tagOptions.value.filter((tag) => form.tag_ids.includes(tag.id)))
 let loadRequestId = 0
-const form = reactive({ title: '', summary: '', content: '', cover: '', category_id: null as number | null, tag_ids: [] as number[] })
+const form = reactive({ title: '', summary: '', content: '', cover: '', published_at: '', category_id: null as number | null, tag_ids: [] as number[] })
 const snapshot = () => JSON.stringify(form)
 const savedSnapshot = ref(snapshot())
 const isDirty = computed(() => snapshot() !== savedSnapshot.value)
@@ -114,6 +114,7 @@ function fillArticle(article: Article) {
     summary: article.summary || '',
     content: toArticleHtml(article.content),
     cover: article.cover || '',
+    published_at: article.published_at ? String(Date.parse(article.published_at)) : '',
     category_id: article.category?.id || null,
     tag_ids: article.tags.map((tag) => tag.id),
   })
@@ -134,7 +135,7 @@ async function loadArticle() {
     currentArticleId.value = null
     isPublished.value = false
     savedAt.value = ''
-    Object.assign(form, { title: '', summary: '', content: '', cover: '', category_id: null, tag_ids: [] })
+    Object.assign(form, { title: '', summary: '', content: '', cover: '', published_at: '', category_id: null, tag_ids: [] })
     originalTags.value = []
     savedSnapshot.value = snapshot()
     prepareDraft(null)
@@ -173,6 +174,10 @@ async function submit(publish: boolean) {
     ElMessage.warning('封面图请使用完整的 HTTP 或 HTTPS 图片地址')
     return
   }
+  if (form.published_at && !Number.isFinite(new Date(Number(form.published_at)).getTime())) {
+    ElMessage.warning('请选择有效的发布时间')
+    return
+  }
   submitting.value = publish ? 'publish' : 'draft'
   const requestId = loadRequestId
   const savingDraftId = draftArticleId
@@ -183,6 +188,7 @@ async function submit(publish: boolean) {
       content: toArticleHtml(form.content),
       cover: form.cover.trim(),
       is_published: publish,
+      ...(form.published_at ? { published_at: new Date(Number(form.published_at)).toISOString() } : {}),
       category_id: form.category_id,
       tag_ids: [...form.tag_ids],
     }
@@ -348,6 +354,20 @@ onMounted(loadTags)
         <details class="panel settings-panel" open>
           <summary class="section-heading"><h2>发布设置</h2><span>展开 / 收起</span></summary>
           <el-form :model="form" label-position="top" :disabled="loading || !!submitting || !!recoveryDraft">
+            <el-form-item label="发布时间">
+              <el-date-picker
+                :model-value="form.published_at"
+                @update:model-value="form.published_at = $event == null ? '' : String($event)"
+                type="datetime"
+                value-format="x"
+                format="YYYY-MM-DD HH:mm:ss"
+                aria-label="发布时间"
+                placeholder="默认使用首次发布时间"
+                :clearable="false"
+                style="width: 100%"
+              />
+              <p class="field-hint">按当前时区显示。修改后保存生效，不影响文章的发布状态。</p>
+            </el-form-item>
             <el-form-item label="文章分类">
               <el-select v-model="form.category_id" aria-label="文章分类" placeholder="未分类" clearable :empty-values="[null, undefined]" :value-on-clear="null" :loading="categoriesLoading" :disabled="categoriesLoading || categoriesError" style="width: 100%">
                 <el-option v-for="category in categories" :key="category.id" :label="category.name" :value="category.id" />

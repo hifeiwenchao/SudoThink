@@ -61,6 +61,7 @@ export const articleApi = {
     summary?: string
     content: string
     cover?: string
+    published_at?: string
     is_published?: boolean
     category_id?: number | null
     tag_ids?: number[]
@@ -73,6 +74,7 @@ export const articleApi = {
     content: string
     cover: string
     is_published: boolean
+    published_at: string
     category_id: number | null
     tag_ids: number[]
   }>) {

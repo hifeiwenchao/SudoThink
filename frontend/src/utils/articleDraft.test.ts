@@ -14,6 +14,19 @@ test('drafts isolate users and article identities and clear only saved identity'
   removeArticleDraft(1, null)
   assert.equal(readArticleDraft(1, null), null)
 })
+test('drafts retain publication timestamps, support legacy forms and reject malformed dates', () => {
+  const timestamp = String(Date.parse('2020-01-01T12:30:00Z'))
+  const datedForm = { ...form, published_at: timestamp }
+  writeArticleDraft(1, 1, datedForm, 'server')
+  assert.deepEqual(readArticleDraft(1, 1)?.form, datedForm)
+  writeArticleDraft(1, 2, form, 'legacy')
+  assert.deepEqual(readArticleDraft(1, 2)?.form, form)
+  for (const published_at of ['not-a-timestamp', 'Infinity', '9000000000000000000', 123]) {
+    window.localStorage.setItem('sudothink:article-draft:1:3', JSON.stringify({ version: 1,
+      savedAt: new Date().toISOString(), baseline: 'server', form: { ...form, published_at } }))
+    assert.equal(readArticleDraft(1, 3), null)
+  }
+})
 test('broken storage and invalid draft are safe and report failure', () => {
   window.localStorage.setItem('sudothink:article-draft:1:new', '{bad')
   assert.equal(readArticleDraft(1, null), null)

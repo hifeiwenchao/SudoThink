@@ -1,15 +1,20 @@
 """文章 Schemas。"""
-from datetime import datetime
+from datetime import datetime, timezone
 import unicodedata
 from typing import List, Optional
 from urllib.parse import urlsplit
 
-from pydantic import AnyHttpUrl, BaseModel, Field, StrictInt, TypeAdapter, field_validator
+from pydantic import AnyHttpUrl, AwareDatetime, BaseModel, Field, StrictInt, TypeAdapter, field_validator
 
 _HTTP_URL = TypeAdapter(AnyHttpUrl)
 
 
 class _ArticleInput(BaseModel):
+    @field_validator("published_at", check_fields=False)
+    @classmethod
+    def normalize_publication_time(cls, value):
+        return value.astimezone(timezone.utc) if value is not None else None
+
     @field_validator("title", "summary", "content", "cover", mode="before", check_fields=False)
     @classmethod
     def reject_null_text(cls, value):
@@ -52,6 +57,7 @@ class ArticleCreateIn(_ArticleInput):
     content: str
     cover: str = Field(default="", max_length=512)
     is_published: bool = False
+    published_at: Optional[AwareDatetime] = None
     category_id: Optional[StrictInt] = None
     tag_ids: List[StrictInt] = Field(default_factory=list)
 
@@ -62,8 +68,16 @@ class ArticleUpdateIn(_ArticleInput):
     content: Optional[str] = None
     cover: Optional[str] = Field(default=None, max_length=512)
     is_published: Optional[bool] = None
+    published_at: Optional[AwareDatetime] = None
     category_id: Optional[StrictInt] = None
     tag_ids: Optional[List[StrictInt]] = None
+
+    @field_validator("published_at", mode="before")
+    @classmethod
+    def reject_null_publication_time(cls, value):
+        if value is None:
+            raise ValueError("published_at must not be null when provided")
+        return value
 
 
 class _AuthorBrief(BaseModel):

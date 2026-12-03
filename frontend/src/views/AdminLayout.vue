@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
-import { Back, ChatLineRound, CircleCheck, DataAnalysis, Document, Folder, Headset, Present, PriceTag, Setting, User, UserFilled } from '@element-plus/icons-vue'
+import { Back, ChatLineRound, CircleCheck, DataAnalysis, Document, Folder, Headset, Present, PriceTag, Setting, UserFilled } from '@element-plus/icons-vue'
 import { PUBLIC_SITE_URL } from '@/site'
 
 const route = useRoute()
@@ -15,14 +15,6 @@ const route = useRoute()
           <el-menu-item index="/admin">
             <el-icon aria-hidden="true"><DataAnalysis /></el-icon>
             <span>概览</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/todos">
-            <el-icon aria-hidden="true"><CircleCheck /></el-icon>
-            <span>待办事项</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/users">
-            <el-icon aria-hidden="true"><User /></el-icon>
-            <span>用户管理</span>
           </el-menu-item>
           <el-menu-item index="/admin/articles">
             <el-icon aria-hidden="true"><Document /></el-icon>
@@ -40,21 +32,25 @@ const route = useRoute()
             <el-icon aria-hidden="true"><PriceTag /></el-icon>
             <span>标签管理</span>
           </el-menu-item>
-          <el-menu-item index="/admin/about">
-            <el-icon aria-hidden="true"><UserFilled /></el-icon>
-            <span>关于我</span>
-          </el-menu-item>
           <el-menu-item index="/admin/donations">
             <el-icon aria-hidden="true"><Present /></el-icon>
             <span>打赏设置</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/music">
+            <el-icon aria-hidden="true"><Headset /></el-icon>
+            <span>音乐设置</span>
           </el-menu-item>
           <el-menu-item index="/admin/operations">
             <el-icon aria-hidden="true"><Setting /></el-icon>
             <span>运维管理</span>
           </el-menu-item>
-          <el-menu-item index="/admin/music">
-            <el-icon aria-hidden="true"><Headset /></el-icon>
-            <span>音乐设置</span>
+          <el-menu-item index="/admin/todos">
+            <el-icon aria-hidden="true"><CircleCheck /></el-icon>
+            <span>待办事项</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/about">
+            <el-icon aria-hidden="true"><UserFilled /></el-icon>
+            <span>关于我</span>
           </el-menu-item>
         </el-menu>
         <a :href="PUBLIC_SITE_URL" class="return-link">

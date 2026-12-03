@@ -181,7 +181,7 @@ async def create_article(request: Request):
             content=payload.content,
             cover=payload.cover,
             is_published=payload.is_published,
-            published_at=datetime.now(timezone.utc) if payload.is_published else None,
+            published_at=payload.published_at or (datetime.now(timezone.utc) if payload.is_published else None),
             author=request.ctx.user,
             category_id=payload.category_id,
         )
