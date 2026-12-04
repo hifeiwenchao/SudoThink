@@ -2,6 +2,48 @@
 
 基础部署与本地启动见 [README](../README.md)。本页补充环境变量、HTTPS、媒体上传、静态资源发布和访客 IP 配置。所有域名、容器名、网段、凭据与路径均为占位示例。
 
+## Docker 外部网络
+
+应用 Compose 使用两个外部网络：数据网络连接 MySQL、Redis、RabbitMQ、backend、worker、beat；代理网络连接外部 NGINX、backend、frontend。外部服务启动后，创建网络并连接已有容器；已存在的网络和连接可复用：
+
+```bash
+docker network create sudothink-data
+docker network create sudothink-proxy
+docker network connect --alias mysql sudothink-data mysql-container
+docker network connect --alias redis sudothink-data redis-container
+docker network connect --alias rabbitmq sudothink-data rabbitmq-container
+docker network connect sudothink-proxy nginx-container
+```
+
+在项目根目录 `.env` 中配置对应网络名；服务地址使用上面设置的网络别名：
+
+```dotenv
+DEPENDS_MAIN_NETWORK=sudothink-data
+DEPENDS_PROXY_NETWORK=sudothink-proxy
+MYSQL_HOST=mysql
+REDIS_HOST=redis
+RABBITMQ_HOST=rabbitmq
+```
+
+## 站点域名配置
+
+公开站点与管理站点共用前端，通过主机名区分。构建前修改以下配置：
+
+- [frontend/src/site.ts](../frontend/src/site.ts)：`ADMIN_SITE_HOST` 填管理域名，`PUBLIC_SITE_URL` 填公开站点完整首页地址。
+- [nginx/conf.d/sudothink.conf](../nginx/conf.d/sudothink.conf)：替换公开、管理及裸域的 `server_name`、裸域跳转目标和证书路径。
+- `.env`：`CORS_ORIGINS` 填两个站点的准确 Origin；`PUBLIC_SITE_URL` 填公开站点完整 Origin（例如 `https://www.example.com`），用于站点地图，与前端地址保持一致。
+
+## 本地域名调试
+
+将 `site.ts` 的 `ADMIN_SITE_HOST` 改为 `admin.sudothink.test`，`PUBLIC_SITE_URL` 改为 `http://sudothink.test:8100/`。在 [vite.config.ts](../frontend/vite.config.ts) 的 `server.allowedHosts` 加入这两个本地域名并重启 Vite，在 `/etc/hosts` 加入：
+
+```text
+127.0.0.1 sudothink.test
+127.0.0.1 admin.sudothink.test
+```
+
+`.env` 的 `CORS_ORIGINS` 加入两个本地 Origin。分别访问 `http://sudothink.test:8100/` 和 `http://admin.sudothink.test:8100/`；生产构建前恢复实际站点配置。MySQL、Redis、RabbitMQ 地址和端口需使用宿主机可访问的入口。
+
 ## 环境变量与数据库账号
 
 根目录 [.env.example](../.env.example) 默认用于生产部署；已有 `.env` 时合并缺项并保留实际凭据。应用与 JWT 密钥、MySQL/Redis/RabbitMQ 凭据及管理员密码均需填写真实值。
