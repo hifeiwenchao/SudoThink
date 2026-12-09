@@ -10,6 +10,17 @@ _HTTP_URL = TypeAdapter(AnyHttpUrl)
 
 
 class _ArticleInput(BaseModel):
+    scheduled_publish_at: Optional[AwareDatetime] = None
+
+    @field_validator("scheduled_publish_at")
+    @classmethod
+    def future_schedule(cls, value):
+        if value is None:
+            return None
+        if value <= datetime.now(timezone.utc):
+            raise ValueError("定时发布时间必须晚于当前时间")
+        return value.astimezone(timezone.utc)
+
     @field_validator("published_at", check_fields=False)
     @classmethod
     def normalize_publication_time(cls, value):

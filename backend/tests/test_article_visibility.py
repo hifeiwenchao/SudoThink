@@ -115,7 +115,7 @@ class ArticleVisibilityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_editor_save_preserves_views_persisted_after_its_initial_read(self):
         self.assertTrue(hasattr(article_views, "persist_article_views"))
-        redis = SimpleNamespace(get=AsyncMock(return_value="8"))
+        redis = SimpleNamespace(get=AsyncMock(return_value="8"), hgetall=AsyncMock(return_value={}))
         old_updated_at = datetime.now(timezone.utc) - timedelta(days=1)
         await Article.filter(id=self.published.id).update(updated_at=old_updated_at)
         category = await Category.create(name="Updated category", slug="updated-category")

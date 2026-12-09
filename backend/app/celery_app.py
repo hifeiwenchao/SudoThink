@@ -6,9 +6,12 @@ from app.celery_runtime import initialize_worker_resources, shutdown_worker_reso
 from app.core.config import settings
 
 
-# Article counters still use their first-trigger delayed jobs; only todo
-# reminders are periodically checked so edits and restarts remain recoverable.
 BEAT_SCHEDULE: dict = {
+    "publish-due-articles": {
+        "task": "app.tasks.publication.publish_due_articles",
+        "schedule": 60.0,
+        "options": {"expires": 60},
+    },
     "cleanup-api-request-logs": {
         "task": "app.tasks.request_logs.cleanup_request_logs",
         "schedule": 3600.0,

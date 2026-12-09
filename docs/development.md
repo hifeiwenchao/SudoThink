@@ -43,7 +43,7 @@ docker compose exec backend celery -A app.celery_app:celery_app call app.tasks.a
 docker compose logs --tail=30 worker
 ```
 
-阅读计数缓存不自动过期。Redis 不可用时，详情接口使用数据库值并输出简要日志；这期间无法完成 Redis 阅读累加。投递任务失败时保留缓存计数，后续访问可重新安排写回。Redis 中尚未写回的数据依赖 Redis 的持久化，请按部署需求配置 AOF/RDB 和内存淘汰策略；清空计数缓存会丢失未写回的增量。API 请求日志固定保留最近 7 天，无环境变量配置。Celery 每小时分批删除严格早于当前时间减 7 天的记录，每批最多 1000 条，每次最多 100 批，剩余积压由后续运行继续清理。因此两次清理之间可能短暂存在超过 7 天的记录；清理与阅读统计相互独立。查询参数 `created_from` 和 `created_to` 接受包含时区的 ISO 时间、包括边界，查询前转换到数据库时区；非法或反向时间范围返回校验错误。
+阅读计数缓存每次访问续期 90 天。每日阅读数随现有延迟任务写入 MySQL，后台趋势按访问日期聚合。Redis 不可用时，详情接口使用数据库值并输出简要日志；这期间无法完成 Redis 阅读累加。投递任务失败时保留缓存计数，后续访问可重新安排写回。Redis 中尚未写回的数据依赖 Redis 的持久化，请按部署需求配置 AOF/RDB 和内存淘汰策略；清空计数缓存会丢失未写回的增量。API 请求日志固定保留最近 7 天，无环境变量配置。Celery 每小时分批删除严格早于当前时间减 7 天的记录，每批最多 1000 条，每次最多 100 批，剩余积压由后续运行继续清理。因此两次清理之间可能短暂存在超过 7 天的记录；清理与阅读统计相互独立。查询参数 `created_from` 和 `created_to` 接受包含时区的 ISO 时间、包括边界，查询前转换到数据库时区；非法或反向时间范围返回校验错误。
 
 ## 通用延迟任务去重
 
@@ -110,7 +110,7 @@ await schedule_task_once(
 
 ## 文章回收站与公开索引
 
-文章 `deleted_at` 为空表示活动记录。两个删除入口均改为软删除，`POST /api/admin/articles/<id>/restore` 恢复；后台 `status=all|published|draft|trash` 筛选，默认排除回收站。公开列表、详情、评论入口、首页统计及 sitemap 均排除回收站，升级幂等添加删除时间与索引。列表查询不读取或返回 `content`，详情保留完整正文。
+文章 `deleted_at` 为空表示活动记录。两个删除入口均改为软删除，`POST /api/admin/articles/<id>/restore` 恢复；后台 `status=all|published|scheduled|draft|trash` 筛选，默认排除回收站。公开列表、详情、评论入口、首页统计及 sitemap 均排除回收站，升级幂等添加删除时间与索引。列表查询不读取或返回 `content`，详情保留完整正文。
 
 `/api/seo/sitemap.xml` 使用配置的 `PUBLIC_SITE_URL` 生成公开文章索引，超过 10000 篇时返回分页 sitemap index；`/api/seo/robots.txt` 提供公开站规则。NGINX 将根目录的 sitemap/robots 代理到相应接口，管理域返回禁止抓取规则。
 

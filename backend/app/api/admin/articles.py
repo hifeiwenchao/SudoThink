@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from sanic import Blueprint, Request
 from pydantic import ValidationError as PydanticValidationError
 
-from app.api.article import _serialize, _positive_query_int, _list_fields
+from app.api.article import publication_iso, _serialize_for_edit, _positive_query_int, _list_fields
 from app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from app.core.response import success
 from app.middlewares.auth import login_required
@@ -56,7 +56,7 @@ async def get_article_admin(request: Request, aid: int):
     article = await Article.get_or_none(id=aid, deleted_at__isnull=True)
     if article is None:
         raise NotFoundError("article not found")
-    return success(await _serialize(article))
+    return success(await _serialize_for_edit(article))
 
 
 @bp.get("/articles")
@@ -70,11 +70,13 @@ async def list_all_articles(request: Request):
     q = (request.args.get("q") or "").strip()
 
     status = request.args.get("status", "all")
-    if status not in {"all", "published", "draft", "trash"}:
+    if status not in {"all", "published", "draft", "scheduled", "trash"}:
         raise ValidationError("invalid article status")
     qs = Article.filter(deleted_at__isnull=status != "trash")
-    if status in {"published", "draft"}:
-        qs = qs.filter(is_published=status == "published")
+    if status == "published":
+        qs = qs.filter(is_published=True)
+    elif status in {"draft", "scheduled"}:
+        qs = qs.filter(is_published=False, scheduled_publish_at__isnull=status == "draft")
     if q:
         qs = qs.filter(title__icontains=q)
 
@@ -92,6 +94,7 @@ async def list_all_articles(request: Request):
             "title": a.title,
             "slug": a.slug,
             "is_published": a.is_published,
+            "scheduled_publish_at": publication_iso(a.scheduled_publish_at),
             "deleted_at": a.deleted_at.isoformat() if a.deleted_at else None,
             "view_count": a.view_count,
             "created_at": a.created_at.isoformat(),
@@ -113,7 +116,8 @@ async def delete_article_admin(request: Request, aid: int):
         raise NotFoundError("article not found")
 
     article.deleted_at = datetime.now(timezone.utc)
-    await article.save(update_fields=["deleted_at", "updated_at"])
+    article.scheduled_publish_at = None
+    await article.save(update_fields=["deleted_at", "scheduled_publish_at", "updated_at"])
     return success(message="deleted")
 
 
@@ -127,4 +131,4 @@ async def restore_article_admin(request: Request, aid: int):
         raise NotFoundError("article not found")
     article.deleted_at = None
     await article.save(update_fields=["deleted_at", "updated_at"])
-    return success(await _serialize(article), message="restored")
+    return success(await _serialize_for_edit(article), message="restored")

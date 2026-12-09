@@ -22,6 +22,7 @@ export interface Article {
   cover: string
   is_published: boolean
   view_count: number
+  scheduled_publish_at?: string | null
   published_at: string | null
   created_at: string
   updated_at: string
@@ -30,7 +31,7 @@ export interface Article {
   tags: ArticleBrief[]
 }
 
-export type ArticleListItem = Omit<Article, 'content'>
+export type ArticleListItem = Omit<Article, 'content'> & { search_excerpt?: string }
 
 export interface ArticleRecommendation {
   id: number
@@ -61,6 +62,7 @@ export const articleApi = {
     summary?: string
     content: string
     cover?: string
+    scheduled_publish_at?: string | null
     published_at?: string
     is_published?: boolean
     category_id?: number | null
@@ -74,6 +76,7 @@ export const articleApi = {
     content: string
     cover: string
     is_published: boolean
+    scheduled_publish_at: string | null
     published_at: string
     category_id: number | null
     tag_ids: number[]

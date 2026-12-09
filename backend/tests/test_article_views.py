@@ -48,11 +48,28 @@ class ArticleViewTests(ArticleViewDatabaseCase):
             self.assertEqual(await views.record_article_view(self.article), 18)
         await self.article.refresh_from_db()
         self.assertEqual(self.article.view_count, 17)
-        self.assertEqual(redis.eval.await_args.args[1:], (1, self.key, 17, 7_776_000))
+        args = redis.eval.await_args.args
+        self.assertEqual(args[1:6], (2, self.key, f"article:daily-views:{self.article.id}", 17, 7_776_000))
+        self.assertRegex(args[6], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertRegex(args[7], r"^[a-f0-9]{32}$")
         schedule.assert_awaited_once_with(
             "app.tasks.article_views.persist_article_views", str(self.article.id), 120,
             args=[self.article.id], redis_client=redis,
         )
+
+    async def test_daily_flush_handles_retries_midnight_and_reset_generations(self):
+        from app.models.article_daily_views import ArticleDailyViews
+
+        day = "2020-01-01"
+        redis = SimpleNamespace(get=AsyncMock(return_value="90"), eval=AsyncMock(),
+                                hgetall=AsyncMock(side_effect=[
+                                    {day: "aaa:3", "2020-01-02": "bbb:2"}, {day: "aaa:1"},
+                                    {day: "aaa:4"}, {day: "ccc:1"},
+                                ]))
+        for _ in range(4):
+            await views.persist_article_views(self.article.id, redis)
+        records = await ArticleDailyViews.all().order_by("id").values_list("generation", "views")
+        self.assertEqual(records, [("aaa", 4), ("bbb", 2), ("ccc", 1)])
 
     async def test_redis_failure_falls_back_to_database_count_without_scheduling(self):
         redis = SimpleNamespace(eval=AsyncMock(side_effect=RedisConnectionError("offline")))
@@ -81,7 +98,7 @@ class ArticleViewTests(ArticleViewDatabaseCase):
         self.assertEqual(self.article.view_count, 17)
 
     async def test_persist_is_monotonic_when_older_snapshot_finishes_later(self):
-        redis = SimpleNamespace(get=AsyncMock(side_effect=["24", "21", "24"]))
+        redis = SimpleNamespace(hgetall=AsyncMock(return_value={}), get=AsyncMock(side_effect=["24", "21", "24"]))
         self.assertEqual(await views.persist_article_views(self.article.id, redis), {
             "article_id": self.article.id, "view_count": 24, "updated": True,
         })
@@ -94,18 +111,18 @@ class ArticleViewTests(ArticleViewDatabaseCase):
         redis.get.assert_awaited_with(self.key)
 
     async def test_persist_cache_miss_and_deleted_article_are_noops(self):
-        missing = SimpleNamespace(get=AsyncMock(return_value=None))
+        missing = SimpleNamespace(hgetall=AsyncMock(return_value={}), get=AsyncMock(return_value=None))
         self.assertEqual(await views.persist_article_views(self.article.id, missing), {
             "article_id": self.article.id, "view_count": None, "updated": False,
         })
         await self.article.delete()
-        deleted = SimpleNamespace(get=AsyncMock(return_value="24"))
+        deleted = SimpleNamespace(hgetall=AsyncMock(return_value={}), get=AsyncMock(return_value="24"))
         self.assertEqual(await views.persist_article_views(self.article.id, deleted), {
             "article_id": self.article.id, "view_count": 24, "updated": False,
         })
 
     async def test_sql_failure_leaves_cached_snapshot_available_for_retry(self):
-        redis = SimpleNamespace(get=AsyncMock(return_value="24"))
+        redis = SimpleNamespace(hgetall=AsyncMock(return_value={}), get=AsyncMock(return_value="24"))
         db = connections.get("default")
         await db.execute_script("""
             CREATE TRIGGER reject_view_flush BEFORE UPDATE OF view_count ON articles
@@ -126,11 +143,11 @@ class ArticleViewRedisIntegrationTests(ArticleViewDatabaseCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.redis = from_url(os.environ["SUDOTHINK_TEST_REDIS_URL"], decode_responses=True)
-        await self.redis.delete(self.key)
+        await self.redis.delete(self.key, f"article:daily-views:{self.article.id}")
 
     async def asyncTearDown(self):
         if hasattr(self, "redis"):
-            await self.redis.delete(self.key)
+            await self.redis.delete(self.key, f"article:daily-views:{self.article.id}")
             await self.redis.aclose()
         await super().asyncTearDown()
 
@@ -145,6 +162,10 @@ class ArticleViewRedisIntegrationTests(ArticleViewDatabaseCase):
         self.assertLessEqual(await self.redis.ttl(self.key), 7_776_000)
         await self.article.refresh_from_db()
         self.assertEqual(self.article.view_count, 17)
+        from app.models.article_daily_views import ArticleDailyViews
+        for _ in range(2):
+            await views.persist_article_views(self.article.id, self.redis)
+        self.assertEqual(await ArticleDailyViews.filter(article=self.article).values_list("views", flat=True), [80])
 
     async def test_counter_uses_database_floor_and_does_not_clobber_newer_cached_total(self):
         await self.redis.set(self.key, "12", ex=30)
@@ -210,7 +231,7 @@ class ArticleViewTaskTests(unittest.TestCase):
         task = task_module.persist_article_views
         runtime = get_worker_runtime()
         runtime.shutdown()
-        redis = SimpleNamespace(get=AsyncMock(return_value="20"), aclose=AsyncMock())
+        redis = SimpleNamespace(hgetall=AsyncMock(return_value={}), get=AsyncMock(return_value="20"), aclose=AsyncMock())
         with tempfile.TemporaryDirectory() as folder:
             config = {
                 "connections": {"default": f"sqlite://{Path(folder) / 'views.sqlite3'}"},

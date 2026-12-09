@@ -169,6 +169,7 @@ onBeforeUnmount(() => {
     <el-radio-group v-model="status" aria-label="文章状态" style="margin-bottom: 16px; display: flex; flex-wrap: wrap">
       <el-radio-button value="all">全部文章</el-radio-button>
       <el-radio-button value="published">已发布</el-radio-button>
+      <el-radio-button value="scheduled">待发布</el-radio-button>
       <el-radio-button value="draft">草稿</el-radio-button>
       <el-radio-button value="trash">回收站</el-radio-button>
     </el-radio-group>
@@ -194,12 +195,12 @@ onBeforeUnmount(() => {
     </el-empty>
     <el-table v-else :data="list" v-loading="loading" row-key="id">
       <el-table-column label="文章" min-width="220">
-        <template #default="{ row }"><strong class="article-title">{{ row.title }}</strong><p class="article-meta">{{ row.author.username }} · #{{ row.id }}</p></template>
+        <template #default="{ row }"><strong class="article-title">{{ row.title }}</strong><p class="article-meta">{{ row.author.username }} · #{{ row.id }}</p><p v-if="row.scheduled_publish_at" class="article-meta">计划发布 {{ new Date(row.scheduled_publish_at).toLocaleString('zh-CN') }}</p></template>
       </el-table-column>
       <el-table-column label="状态" width="80">
         <template #default="{ row }">
           <el-tag :type="row.is_published ? 'success' : 'info'" size="small">
-            {{ row.deleted_at ? '回收站' : row.is_published ? '已发布' : '草稿' }}
+            {{ row.deleted_at ? '回收站' : row.is_published ? '已发布' : row.scheduled_publish_at ? '待发布' : '草稿' }}
           </el-tag>
         </template>
       </el-table-column>

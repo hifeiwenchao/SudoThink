@@ -1,4 +1,5 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
+import { SEARCH_LIMIT } from './articleSearch'
 
 export interface ArticleQuery { q: string; category?: number; tag?: number; page: number }
 function positiveInteger(value: unknown): number | undefined {
@@ -7,7 +8,7 @@ function positiveInteger(value: unknown): number | undefined {
   return Number.isSafeInteger(number) ? number : undefined
 }
 export function parseArticleQuery(query: LocationQuery): ArticleQuery {
-  return { q: typeof query.q === 'string' ? query.q.trim() : '', category: positiveInteger(query.category), tag: positiveInteger(query.tag), page: positiveInteger(query.page) || 1 }
+  return { q: typeof query.q === 'string' ? query.q.trim().slice(0, SEARCH_LIMIT) : '', category: positiveInteger(query.category), tag: positiveInteger(query.tag), page: positiveInteger(query.page) || 1 }
 }
 export function articleQuery(state: ArticleQuery): LocationQueryRaw {
   return { ...(state.q ? { q: state.q } : {}), ...(state.category ? { category: String(state.category) } : {}), ...(state.tag ? { tag: String(state.tag) } : {}), ...(state.page > 1 ? { page: String(state.page) } : {}) }

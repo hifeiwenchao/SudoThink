@@ -12,6 +12,10 @@ class MySQLMetadata:
     """Small metadata fixture that applies only the expected additive DDL effects."""
     def __init__(self, upgraded=False):
         self.capabilities = SimpleNamespace(dialect="mysql")
+        self.article_schedule = upgraded
+        self.article_schedule_index = upgraded
+        self.article_search = upgraded
+        self.search_rows = []
         self.article_deleted_at = upgraded
         self.article_deleted_at_index = upgraded
         self.weight = upgraded
@@ -42,12 +46,17 @@ class MySQLMetadata:
                 record["reminder_next_run_at"] = record["due_at"]
         return (0, [])
 
-    async def execute_query_dict(self, sql):
+    async def execute_query_dict(self, sql, params=None):
+        if sql.startswith("SELECT id, content FROM articles"):
+            return [row for row in self.search_rows if row["id"] > params[0] and row["search_text"] is None][:32]
+        if "COLUMN_NAME = 'search_text'" in sql:
+            return [{"COLUMN_NAME": "search_text"}] if self.article_search else []
         if "TABLE_NAME = 'about_pages'" in sql:
             return list(self.about_columns.values())
         if "TABLE_NAME = 'articles'" in sql:
             exists = self.article_deleted_at_index if "STATISTICS" in sql else self.article_deleted_at
-            return [{"COLUMN_NAME": "deleted_at"}] if exists else []
+            scheduled = self.article_schedule_index if "STATISTICS" in sql else self.article_schedule
+            return [{"COLUMN_NAME": name} for name, present in (("deleted_at", exists), ("scheduled_publish_at", scheduled)) if present]
         if "TABLE_NAME = 'categories'" in sql:
             return [{"COLUMN_NAME": "weight"}] if self.weight else []
         if "KEY_COLUMN_USAGE" in sql:
@@ -57,6 +66,14 @@ class MySQLMetadata:
         if "TABLE_NAME = 'todos'" in sql:
             return list(self.todo_columns.values())
         raise AssertionError(f"Unexpected metadata query: {sql}")
+
+    async def execute_many(self, sql, values):
+        if not sql.startswith("UPDATE articles SET search_text"):
+            raise AssertionError(f"Unexpected search migration query: {sql}")
+        by_id = {identifier: text for text, identifier in values}
+        for row in self.search_rows:
+            if row["search_text"] is None and row["id"] in by_id:
+                row["search_text"] = by_id[row["id"]]
 
     async def execute_script(self, sql):
         self.scripts.append(sql)
@@ -73,10 +90,16 @@ class MySQLMetadata:
                         record[name] = None
             return
         if "`articles`" in sql:
-            if "ADD COLUMN" in sql:
+            if "ADD COLUMN `search_text`" in sql:
+                self.article_search = True
+            if "ADD COLUMN `deleted_at`" in sql:
                 self.article_deleted_at = True
-            if "ADD INDEX" in sql:
+            if "ADD INDEX `idx_articles_deleted_at`" in sql:
                 self.article_deleted_at_index = True
+            if "ADD COLUMN `scheduled_publish_at`" in sql:
+                self.article_schedule = True
+            if "ADD INDEX `idx_articles_scheduled_publish_at`" in sql:
+                self.article_schedule_index = True
             return
         if "`categories`" in sql:
             self.weight = True
@@ -140,7 +163,7 @@ class SiteContentUpgradeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connection.columns["author_id"]["IS_NULLABLE"], "YES")
         self.assertEqual(connection.foreign_keys[0]["DELETE_RULE"], "SET NULL")
         self.assertEqual(connection.records, [{"id": 7, "author_id": 13, "content": "Existing comment", "is_rejected": False, "user_agent": ""}])
-        self.assertEqual(len(connection.scripts), 5)
+        self.assertEqual(len(connection.scripts), 6)
         comment_sql = connection.scripts[1]
         self.assertIn("DROP FOREIGN KEY `legacy_comment_author_fk`", comment_sql)
         self.assertNotIn("ADD CONSTRAINT `legacy_comment_author_fk`", comment_sql)
@@ -150,7 +173,18 @@ class SiteContentUpgradeTests(unittest.IsolatedAsyncioTestCase):
         for unsafe in ("DROP TABLE", "DELETE FROM", "TRUNCATE", "UPDATE `"):
             self.assertNotIn(unsafe, comment_sql.upper())
         await self.upgrade_with(connection)
-        self.assertEqual(len(connection.scripts), 5)
+        self.assertEqual(len(connection.scripts), 6)
+
+    async def test_search_upgrade_backfills_visible_text_across_batches_without_overwriting(self):
+        connection = MySQLMetadata(upgraded=True)
+        connection.search_rows = [
+            {"id": index, "content": "<p>正文 &amp; 代码</p>", "search_text": None}
+            for index in range(1, 36)
+        ]
+        connection.search_rows[0]["search_text"] = "已有索引"
+        await self.upgrade_with(connection)
+        self.assertEqual(connection.search_rows[0]["search_text"], "已有索引")
+        self.assertTrue(all(row["search_text"] == "正文 & 代码" for row in connection.search_rows[1:]))
 
     async def test_about_contacts_upgrade_preserves_biography_and_is_idempotent(self):
         connection = MySQLMetadata(upgraded=True)

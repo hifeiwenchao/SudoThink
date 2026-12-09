@@ -10,6 +10,8 @@ import { aboutApi } from '@/api/about'
 import type { ContactFields } from '@/utils/aboutContacts'
 import ContactLinks from '@/components/ContactLinks.vue'
 import HomeDiscovery from '@/components/HomeDiscovery.vue'
+import SearchHighlight from '@/components/SearchHighlight.vue'
+import { readSearchHistory, rememberSearch, saveSearchHistory, SEARCH_LIMIT } from '@/utils/articleSearch'
 import { articleQuery, parseArticleQuery, type ArticleQuery } from '@/utils/publicNavigation'
 
 const route = useRoute()
@@ -26,6 +28,7 @@ const loading = ref(false)
 const hasLoaded = ref(false)
 const loadError = ref(false)
 const keyword = ref(queryState.value.q)
+const history = ref(readSearchHistory())
 const searchQuery = computed(() => queryState.value.q)
 const categoryId = computed(() => queryState.value.category)
 const tagId = computed(() => queryState.value.tag)
@@ -91,7 +94,16 @@ function navigate(patch: Partial<ArticleQuery>) {
   const query = articleQuery({ ...queryState.value, page: 1, ...patch })
   void router.push({ path: '/', query, hash: '#articles' })
 }
-function submitSearch() { navigate({ q: keyword.value.trim() }) }
+function submitSearch() {
+  const q = keyword.value.trim()
+  if (q) {
+    history.value = rememberSearch(history.value, q)
+    saveSearchHistory(history.value)
+  }
+  navigate({ q })
+}
+function repeatSearch(term: string) { keyword.value = term; submitSearch() }
+function clearHistory() { history.value = []; saveSearchHistory([]) }
 function selectCategory(id?: number) { navigate({ category: id }) }
 function selectTag(id?: number) { navigate({ tag: tagId.value === id ? undefined : id }) }
 function clearFilters() { keyword.value = ''; navigate({ q: '', category: undefined, tag: undefined }) }
@@ -160,13 +172,18 @@ onBeforeUnmount(() => { active = false; requestId++ })
             <h2 id="archive-heading">最近的文字<span class="heading-dot">.</span></h2>
           </div>
           <form class="search-form" role="search" @submit.prevent="submitSearch">
-            <label class="visually-hidden" for="article-search">搜索文章标题</label>
+            <label class="visually-hidden" for="article-search">搜索文章标题、摘要、正文、分类或标签</label>
             <Search class="search-icon" aria-hidden="true" />
-            <input id="article-search" v-model="keyword" type="search" placeholder="搜索文章标题…" />
+            <input id="article-search" v-model="keyword" type="search" :maxlength="SEARCH_LIMIT" placeholder="搜索文章、分类或标签…" />
             <button type="submit" aria-label="搜索文章"><ArrowRight aria-hidden="true" /></button>
           </form>
         </div>
 
+        <details v-if="history.length" class="search-history">
+          <summary>最近搜索</summary>
+          <div><button v-for="term in history" :key="term" type="button" @click="repeatSearch(term)">{{ term }}</button>
+            <button type="button" @click="clearHistory">清空历史</button></div>
+        </details>
         <div v-if="categories.length" class="category-filter" aria-label="按分类筛选文章">
           <button :class="{ active: !categoryId }" :aria-pressed="!categoryId" @click="selectCategory()">全部文章</button>
           <button
@@ -208,15 +225,15 @@ onBeforeUnmount(() => { active = false; requestId++ })
         <div v-else class="article-list">
           <article v-for="item in list" :key="item.id" class="article-card">
             <div class="article-meta">
-              <button v-if="item.category" class="article-category" @click="selectCategory(item.category.id)">{{ item.category.name }}</button>
+              <button v-if="item.category" class="article-category" @click="selectCategory(item.category.id)"><SearchHighlight :text="item.category.name" :keyword="searchQuery" /></button>
               <span v-else class="article-category-label">未分类</span>
               <span class="meta-divider" aria-hidden="true">/</span>
               <time :datetime="item.published_at || item.created_at">{{ formatDate(item.published_at || item.created_at) }}</time>
             </div>
             <div class="article-body" :class="{ 'has-cover': showCover(item) }">
               <div class="article-copy">
-                <h3><RouterLink :to="{ path: `/articles/${item.id}`, query: { from: route.fullPath } }">{{ item.title }}<ArrowRight class="title-arrow" aria-hidden="true" /></RouterLink></h3>
-                <p v-if="item.summary" class="article-summary">{{ item.summary }}</p>
+                <h3><RouterLink :to="{ path: `/articles/${item.id}`, query: { from: route.fullPath } }"><SearchHighlight :text="item.title" :keyword="searchQuery" /><ArrowRight class="title-arrow" aria-hidden="true" /></RouterLink></h3>
+                <p v-if="item.search_excerpt || item.summary" class="article-summary"><SearchHighlight :text="item.search_excerpt || item.summary" :keyword="searchQuery" /></p>
               </div>
               <RouterLink v-if="showCover(item)" class="article-cover" :to="{ path: `/articles/${item.id}`, query: { from: route.fullPath } }" tabindex="-1" aria-hidden="true">
                 <img :src="item.cover" alt="" loading="lazy" @error="failedCovers.add(item.cover)" />
@@ -224,7 +241,7 @@ onBeforeUnmount(() => { active = false; requestId++ })
             </div>
             <div class="article-footer">
               <div class="article-tags" aria-label="文章标签">
-                <button v-for="tag in item.tags" :key="tag.id" :class="{ selected: tagId === tag.id }" :aria-pressed="tagId === tag.id" @click="selectTag(tag.id)"><span aria-hidden="true">#</span>{{ tag.name }}</button>
+                <button v-for="tag in item.tags" :key="tag.id" :class="{ selected: tagId === tag.id }" :aria-pressed="tagId === tag.id" @click="selectTag(tag.id)"><span aria-hidden="true">#</span><SearchHighlight :text="tag.name" :keyword="searchQuery" /></button>
               </div>
               <div class="article-byline"><span>{{ item.author.nickname || item.author.username }}</span><span class="byline-dot" aria-hidden="true">·</span><span class="view-count"><View aria-hidden="true" />{{ item.view_count }}<span class="visually-hidden"> 次阅读</span></span></div>
             </div>
@@ -276,6 +293,11 @@ onBeforeUnmount(() => { active = false; requestId++ })
 </template>
 
 <style scoped>
+.search-history { margin: 0 0 16px; color: var(--blog-muted); font-size: 12px; }
+.search-history summary { cursor: pointer; width: fit-content; }
+.search-history > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.search-history button { max-width: 100%; overflow-wrap: anywhere; padding: 4px 8px; border: 1px solid var(--blog-border); border-radius: 4px; color: inherit; background: var(--blog-surface); }
+.search-history button:hover { color: var(--blog-accent); }
 .blog-home { width: min(1280px, calc(100% - 64px)); margin: 0 auto; color: var(--blog-text); }
 button, input { font: inherit; }
 button { cursor: pointer; }

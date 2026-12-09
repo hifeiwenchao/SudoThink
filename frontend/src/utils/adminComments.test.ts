@@ -53,7 +53,7 @@ type State = {
   handleApprove: (id: number) => Promise<void>; handleReject: (id: number) => Promise<void>
   selectedIds: number[]; batchBusy: boolean; reviewBatch(action: 'approve' | 'reject'): Promise<void>
 }
-const article = { deleted_at: null, id: 42, title: '相关文章', slug: 'article', is_published: true, view_count: 0, created_at: '2026-11-12T08:00:00Z', author: { id: 1, username: 'admin' } }
+const article = { scheduled_publish_at: null, deleted_at: null, id: 42, title: '相关文章', slug: 'article', is_published: true, view_count: 0, created_at: '2026-11-12T08:00:00Z', author: { id: 1, username: 'admin' } }
 function comment(id: number, status: AdminComment['status'] = 'pending'): AdminComment {
   return {
     id, status, is_approved: status === 'approved', content: `评论 ${id}`, nickname: '访客',

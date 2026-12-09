@@ -24,6 +24,7 @@ const hasPendingUploads = computed(() => bodyUploading.value || coverUploading.v
 const previewVisible = ref(false)
 const currentArticleId = ref<number | null>(null)
 const isPublished = ref(false)
+const hasSavedSchedule = ref(false)
 const savedAt = ref('')
 const categories = ref<Category[]>([])
 const categoriesLoading = ref(false)
@@ -38,7 +39,7 @@ const tagOptions = computed(() => {
 })
 const selectedTags = computed(() => tagOptions.value.filter((tag) => form.tag_ids.includes(tag.id)))
 let loadRequestId = 0
-const form = reactive({ title: '', summary: '', content: '', cover: '', published_at: '', category_id: null as number | null, tag_ids: [] as number[] })
+const form = reactive({ title: '', summary: '', content: '', cover: '', published_at: '', scheduled_publish_at: '', category_id: null as number | null, tag_ids: [] as number[] })
 const snapshot = () => JSON.stringify(form)
 const savedSnapshot = ref(snapshot())
 const isDirty = computed(() => snapshot() !== savedSnapshot.value)
@@ -108,12 +109,14 @@ const saveStatus = computed(() => {
 function fillArticle(article: Article) {
   currentArticleId.value = article.id
   isPublished.value = article.is_published
+  hasSavedSchedule.value = !!article.scheduled_publish_at
   originalTags.value = article.tags
   Object.assign(form, {
     title: article.title,
     summary: article.summary || '',
     content: toArticleHtml(article.content),
     cover: article.cover || '',
+    scheduled_publish_at: article.scheduled_publish_at ? String(Date.parse(article.scheduled_publish_at)) : '',
     published_at: article.published_at ? String(Date.parse(article.published_at)) : '',
     category_id: article.category?.id || null,
     tag_ids: article.tags.map((tag) => tag.id),
@@ -134,8 +137,9 @@ async function loadArticle() {
     loading.value = false
     currentArticleId.value = null
     isPublished.value = false
+    hasSavedSchedule.value = false
     savedAt.value = ''
-    Object.assign(form, { title: '', summary: '', content: '', cover: '', published_at: '', category_id: null, tag_ids: [] })
+    Object.assign(form, { title: '', summary: '', content: '', cover: '', published_at: '', scheduled_publish_at: '', category_id: null, tag_ids: [] })
     originalTags.value = []
     savedSnapshot.value = snapshot()
     prepareDraft(null)
@@ -178,6 +182,12 @@ async function submit(publish: boolean) {
     ElMessage.warning('请选择有效的发布时间')
     return
   }
+  const schedule = publish && !isPublished.value && form.scheduled_publish_at
+    ? new Date(Number(form.scheduled_publish_at)) : null
+  if (schedule && (!Number.isFinite(schedule.getTime()) || schedule.getTime() <= Date.now())) {
+    ElMessage.warning('请选择未来的定时发布时间')
+    return
+  }
   submitting.value = publish ? 'publish' : 'draft'
   const requestId = loadRequestId
   const savingDraftId = draftArticleId
@@ -187,7 +197,8 @@ async function submit(publish: boolean) {
       summary: form.summary.trim(),
       content: toArticleHtml(form.content),
       cover: form.cover.trim(),
-      is_published: publish,
+      is_published: publish && !schedule,
+      scheduled_publish_at: schedule?.toISOString() ?? null,
       ...(form.published_at ? { published_at: new Date(Number(form.published_at)).toISOString() } : {}),
       category_id: form.category_id,
       tag_ids: [...form.tag_ids],
@@ -204,7 +215,7 @@ async function submit(publish: boolean) {
     if (draftOwner) storageResult(removeArticleDraft(draftOwner, savingDraftId))
     prepareDraft(data.id)
     savedAt.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    ElMessage.success(publish ? '文章已发布' : '草稿已保存')
+    ElMessage.success(schedule ? '已设置定时发布' : publish ? '文章已发布' : '草稿已保存')
     if (isNew) await router.replace({ name: 'article-edit', params: { id: data.id } })
   } catch {
     // The shared HTTP interceptor displays the error; retain all entered content.
@@ -291,7 +302,7 @@ onMounted(loadTags)
         <div class="heading-title">
           <h1>{{ pageTitle }}</h1>
           <el-tag :type="isPublished ? 'success' : 'info'" effect="plain" round>
-            {{ isPublished ? '已发布' : '草稿' }}
+            {{ isPublished ? '已发布' : hasSavedSchedule ? '待发布' : '草稿' }}
           </el-tag>
         </div>
       </div>
@@ -306,13 +317,13 @@ onMounted(loadTags)
           :loading="submitting === 'draft'"
           :disabled="loading || loadError || submitting === 'publish' || hasPendingUploads || !!recoveryDraft"
           @click="submit(false)"
-        >{{ isPublished ? '转为草稿' : '保存草稿' }}</el-button>
+        >{{ isPublished ? '转为草稿' : hasSavedSchedule ? '取消定时并存草稿' : '保存草稿' }}</el-button>
         <el-button
           type="primary"
           :loading="submitting === 'publish'"
           :disabled="loading || loadError || submitting === 'draft' || hasPendingUploads || !!recoveryDraft"
           @click="submit(true)"
-        >{{ isPublished ? '更新文章' : '发布文章' }}</el-button>
+        >{{ isPublished ? '更新文章' : form.scheduled_publish_at ? '保存定时发布' : '发布文章' }}</el-button>
       </div>
     </section>
 
@@ -367,6 +378,14 @@ onMounted(loadTags)
                 style="width: 100%"
               />
               <p class="field-hint">按当前时区显示。修改后保存生效，不影响文章的发布状态。</p>
+            </el-form-item>
+            <el-form-item v-if="!isPublished" label="定时发布">
+              <el-date-picker
+                :model-value="form.scheduled_publish_at"
+                @update:model-value="form.scheduled_publish_at = $event == null ? '' : String($event)"
+                type="datetime" value-format="x" format="YYYY-MM-DD HH:mm"
+                aria-label="定时发布时间" placeholder="选择自动公开的时间" clearable style="width: 100%"
+              />
             </el-form-item>
             <el-form-item label="文章分类">
               <el-select v-model="form.category_id" aria-label="文章分类" placeholder="未分类" clearable :empty-values="[null, undefined]" :value-on-clear="null" :loading="categoriesLoading" :disabled="categoriesLoading || categoriesError" style="width: 100%">
@@ -513,7 +532,7 @@ onMounted(loadTags)
   .workspace-header { align-items: flex-start; flex-direction: column; gap: 10px; }
   .workspace-intro { font-size: 12px; }
   .workspace-actions { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; margin-bottom: 16px; border-radius: 10px; }
-  .header-actions { display: grid; grid-template-columns: .75fr 1fr 1fr; width: 100%; gap: 6px; }
+  .header-actions { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); width: 100%; gap: 6px; }
   .header-actions :deep(.el-button) { min-width: 0; padding: 0 8px; height: 40px; }
   .workspace-grid { grid-template-columns: minmax(0, 1fr); }
   .settings-column { grid-template-columns: minmax(0, 1fr); }

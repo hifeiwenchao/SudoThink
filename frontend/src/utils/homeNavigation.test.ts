@@ -14,9 +14,15 @@ const { default: ElementPlus } = await import('element-plus')
 const folder = mkdtempSync(fileURLToPath(new URL('../../node_modules/.home-navigation-', import.meta.url)))
 after(() => { rmSync(folder, { recursive: true, force: true }); dom.window.close() })
 const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const searchUtilUrl = JSON.stringify(new URL('./articleSearch.ts', import.meta.url).href)
+const highlight = parse(readFileSync(new URL('../components/SearchHighlight.vue', import.meta.url), 'utf8')).descriptor
+const highlightSource = compileScript(highlight, { id: 'search-highlight-test', inlineTemplate: true }).content
+writeFileSync(`${folder}/highlight.mjs`, transpile(highlightSource.replace("'@/utils/articleSearch'", searchUtilUrl)))
 const { descriptor } = parse(readFileSync(new URL('../views/HomeView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'home-test' })
 let source = script.content.replace("import { storeToRefs } from 'pinia'", 'const storeToRefs = (store) => store')
+  .replace("'@/components/SearchHighlight.vue'", "'./highlight.mjs'")
+  .replace("'@/utils/articleSearch'", searchUtilUrl)
   .replace(/import .* from '@\/api\/about'/, 'const aboutApi = { contacts: () => globalThis.__homeContacts() }')
   .replace("import HomeDiscovery from '@/components/HomeDiscovery.vue'", 'const HomeDiscovery = { template: "<div />" }')
   .replace("import ContactLinks from '@/components/ContactLinks.vue'", 'const ContactLinks = { props: ["contacts"], template: \'<a v-if="contacts.github_url" :href="contacts.github_url">GitHub</a>\' }')

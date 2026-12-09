@@ -3,6 +3,7 @@ from sanic import Blueprint, Request
 
 from app.core.exceptions import ForbiddenError
 from app.core.response import success
+from app.core.reading_statistics import reading_statistics
 from app.middlewares.auth import login_required
 from app.models.article import Article
 from app.models.comment import Comment
@@ -34,3 +35,10 @@ async def dashboard(request: Request):
         "total_comments": total_comments,
         "pending_comments": pending_comments,
     })
+
+
+@bp.get("/dashboard/reading")
+@login_required
+async def dashboard_reading(request: Request):
+    _ensure_admin(request.ctx.user)
+    return success(await reading_statistics(request.args.get("period", "day")))

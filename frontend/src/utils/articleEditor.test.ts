@@ -175,3 +175,30 @@ test('publication date survives local recovery and legacy drafts preserve the se
   assert.equal(legacy.saves[0].published_at, '2024-01-01T00:00:00.000Z')
   legacy.unmount()
 })
+
+test('scheduled drafts can be saved, rescheduled and returned to an ordinary draft', async () => {
+  window.localStorage.clear()
+  const view = await mount(2)
+  const future = Date.now() + 86400000
+  view.state.form.scheduled_publish_at = String(future)
+  await nextTick()
+  const clickAction = async (text: string) => {
+    const button = [...view.container.querySelectorAll<HTMLButtonElement>('.workspace-actions button')]
+      .find(item => item.textContent?.trim() === text)
+    assert.ok(button)
+    button.click()
+    await settle()
+  }
+  await clickAction('保存定时发布')
+  assert.equal(view.saves[0].scheduled_publish_at, new Date(future).toISOString())
+  assert.equal(view.saves[0].is_published, false)
+  assert.equal(view.state.hasSavedSchedule, true)
+  view.state.form.scheduled_publish_at = String(future + 3600000)
+  await clickAction('保存定时发布')
+  assert.equal(view.saves[1].scheduled_publish_at, new Date(future + 3600000).toISOString())
+  await clickAction('取消定时并存草稿')
+  assert.equal(view.saves[2].scheduled_publish_at, null)
+  assert.equal(view.saves[2].is_published, false)
+  assert.equal(view.state.hasSavedSchedule, false)
+  view.unmount()
+})

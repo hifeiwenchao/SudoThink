@@ -9,7 +9,7 @@ os.environ.setdefault("JWT_SECRET", "admin-statistics-tests-only-32-byte-secret"
 
 from tortoise import Tortoise
 
-from app.api.admin.dashboard import dashboard
+from app.api.admin.dashboard import dashboard, dashboard_reading
 from app.api.admin.users import list_users
 from app.api.comment import reject_comment
 from app.core.exceptions import ForbiddenError, UnauthorizedError
@@ -97,7 +97,7 @@ class AdminStatisticsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_statistics_and_user_list_require_an_active_administrator(self):
         reader, inactive = await self.add_readers()
-        for handler in (dashboard, list_users):
+        for handler in (dashboard, dashboard_reading, list_users):
             for user, error in (
                 (None, UnauthorizedError), (reader, ForbiddenError), (inactive, UnauthorizedError),
             ):

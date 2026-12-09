@@ -8,6 +8,17 @@ export interface DashboardResp {
   pending_comments: number
 }
 
+export type ReadingPeriod = 'day' | 'week' | 'month'
+
+export interface ReadingStatistics {
+  period: ReadingPeriod
+  through: string
+  views: number
+  comments: number
+  points: { start: string; views: number; comments: number }[]
+  top_articles: { id: number; title: string; views: number; comments: number }[]
+}
+
 export interface AdminUser {
   id: number
   username: string
@@ -20,9 +31,10 @@ export interface AdminUser {
   created_at: string
 }
 
-export type AdminArticleStatus = 'all' | 'published' | 'draft' | 'trash'
+export type AdminArticleStatus = 'all' | 'published' | 'draft' | 'scheduled' | 'trash'
 
 export interface AdminArticleBrief {
+  scheduled_publish_at: string | null
   deleted_at: string | null
   id: number
   title: string
@@ -70,6 +82,9 @@ export interface PageResp<T> {
 }
 
 export const adminApi = {
+  readingStatistics(period: ReadingPeriod) {
+    return http.get<unknown, ReadingStatistics>('/admin/dashboard/reading', { params: { period } })
+  },
   dashboard() {
     return http.get<unknown, DashboardResp>('/admin/dashboard')
   },

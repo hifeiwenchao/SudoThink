@@ -3,6 +3,7 @@ import hashlib
 import re
 
 from tortoise import Tortoise, connections
+from app.core.article_text import plain_content
 
 
 def _identifier(value: str) -> str:
@@ -102,23 +103,27 @@ async def _upgrade_todos(connection) -> None:
     )
 
 
-async def _upgrade_article_deleted_at(connection) -> None:
-    """Retain deleted articles; recover safely if index creation was interrupted."""
+async def _upgrade_article_dates(connection) -> None:
+    """Add nullable publication/trash dates and repair missing lookup indexes."""
+    column_names = ("deleted_at", "scheduled_publish_at")
+    metadata_filter = (
+        " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'articles' "
+        "AND COLUMN_NAME IN ('deleted_at', 'scheduled_publish_at')"
+    )
     columns = await connection.execute_query_dict(
-        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'articles' "
-        "AND COLUMN_NAME = 'deleted_at'"
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS" + metadata_filter
     )
     indexes = await connection.execute_query_dict(
-        "SELECT COLUMN_NAME FROM information_schema.STATISTICS "
-        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'articles' "
-        "AND COLUMN_NAME = 'deleted_at' AND SEQ_IN_INDEX = 1"
+        "SELECT COLUMN_NAME FROM information_schema.STATISTICS" + metadata_filter + " AND SEQ_IN_INDEX = 1"
     )
+    existing_columns = {row["COLUMN_NAME"] for row in columns}
+    indexed_columns = {row["COLUMN_NAME"] for row in indexes}
     changes = []
-    if not columns:
-        changes.append("ADD COLUMN `deleted_at` DATETIME(6) NULL COMMENT '回收时间'")
-    if not indexes:
-        changes.append("ADD INDEX `idx_articles_deleted_at` (`deleted_at`)")
+    for name in column_names:
+        if name not in existing_columns:
+            changes.append(f"ADD COLUMN `{name}` DATETIME(6) NULL")
+        if name not in indexed_columns:
+            changes.append(f"ADD INDEX `idx_articles_{name}` (`{name}`)")
     if changes:
         await connection.execute_script("ALTER TABLE `articles` " + ", ".join(changes))
 
@@ -144,6 +149,28 @@ async def _upgrade_about_contacts(connection) -> None:
     changes = [f"ADD COLUMN `{name}` {definition}" for name, definition in additions.items() if name not in existing]
     if changes:
         await connection.execute_script("ALTER TABLE `about_pages` " + ", ".join(changes))
+
+
+async def _upgrade_article_search(connection) -> None:
+    columns = await connection.execute_query_dict(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'articles' AND COLUMN_NAME = 'search_text'"
+    )
+    if not columns:
+        await connection.execute_script("ALTER TABLE `articles` ADD COLUMN `search_text` LONGTEXT NULL")
+    last_id = 0
+    while True:
+        rows = await connection.execute_query_dict(
+            "SELECT id, content FROM articles WHERE search_text IS NULL AND id > %s ORDER BY id LIMIT 32",
+            [last_id],
+        )
+        if not rows:
+            return
+        await connection.execute_many(
+            "UPDATE articles SET search_text = %s WHERE id = %s AND search_text IS NULL",
+            [(plain_content(row["content"]), row["id"]) for row in rows],
+        )
+        last_id = rows[-1]["id"]
 
 
 async def upgrade_site_content_schema() -> None:
@@ -174,5 +201,6 @@ async def upgrade_site_content_schema() -> None:
         )
     await _upgrade_guest_comments(connection)
     await _upgrade_todos(connection)
-    await _upgrade_article_deleted_at(connection)
+    await _upgrade_article_dates(connection)
     await _upgrade_about_contacts(connection)
+    await _upgrade_article_search(connection)
