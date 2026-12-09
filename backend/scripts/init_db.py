@@ -32,6 +32,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 load_dotenv(PROJECT_DIR / ".env")
 
 from app.core.config import TORTOISE_ORM  # noqa: E402
+from app.core.migrations import migrate  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.models.user import User  # noqa: E402
 
@@ -84,7 +85,7 @@ async def create_database() -> None:
 async def initialize_schema() -> None:
     await Tortoise.init(config=TORTOISE_ORM)
     try:
-        await Tortoise.generate_schemas(safe=True)
+        await migrate()
     finally:
         await Tortoise.close_connections()
 

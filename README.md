@@ -21,7 +21,7 @@
 
 1. 按[网络配置说明](./docs/deployment-reference.md#docker-外部网络)准备服务与网络。
 2. 在项目根目录执行 `test -f .env || cp .env.example .env`，填写服务地址、凭据、管理员账号及网络名称，详见 [.env.example](./.env.example)。MySQL 账号和 RabbitMQ 用户需提前创建并授权。
-3. 按[站点域名配置](./docs/deployment-reference.md#站点域名配置)修改前端域名、CORS 和 NGINX 配置，准备 DNS 与 HTTPS 证书。
+3. 按[站点域名配置](./docs/deployment-reference.md#站点域名配置)在 `.env` 中填写公开站和管理站域名、CORS，准备 DNS 与 HTTPS 证书。
 4. 构建并初始化应用：
 
 ```bash
@@ -37,7 +37,7 @@ docker compose ps
 
 初始化不会创建 MySQL 账号或重置已有管理员密码。启用静态资源 CDN 时，须在启动前完成[资源上传与刷新](./docs/deployment-reference.md#前端静态资源通过-cdn-发布)。
 
-应用启动后，将 [sudothink.conf](./nginx/conf.d/sudothink.conf) 安装到外部 NGINX，检查并重载，详见 [HTTPS 配置](./docs/deployment-reference.md#https-与外部-nginx)。公开站点也可通过 `http://服务器IP:8100/` 访问，管理后台使用配置的独立域名。
+应用启动后，从前端容器导出构建生成的 `/opt/sudothink/sudothink.conf` 并安装到外部 NGINX，检查并重载，详见 [HTTPS 配置](./docs/deployment-reference.md#https-与外部-nginx)。公开站点也可通过 `http://服务器IP:8100/` 访问，管理后台使用配置的独立域名。
 
 ```bash
 curl --fail http://服务器IP:8100/api/health
@@ -59,7 +59,7 @@ docker compose up -d --force-recreate backend frontend worker beat
 docker exec nginx-container nginx -t && docker exec nginx-container nginx -s reload
 ```
 
-`nginx-container` 替换为实际容器名。`.env` 修改后需重新创建容器；前端构建变量或 `site.ts` 修改后需重新构建前端。backend、worker、beat 应保持相同版本。
+`nginx-container` 替换为实际容器名。`.env` 修改后需重新创建容器；站点域名或其他前端构建变量修改后需重新构建前端，域名变更后还需重新安装生成的 NGINX 配置。backend、worker、beat 应保持相同版本。
 
 ## 本地运行
 
@@ -68,6 +68,8 @@ docker exec nginx-container nginx -t && docker exec nginx-container nginx -s rel
 ```dotenv
 APP_ENV=development
 APP_DEBUG=true
+PUBLIC_SITE_URL=http://sudothink.test:8100
+ADMIN_SITE_HOST=admin.sudothink.test
 CORS_ORIGINS=http://localhost:8100,http://sudothink.test:8100,http://admin.sudothink.test:8100
 VITE_API_BASE_URL=/api
 ```

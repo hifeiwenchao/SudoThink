@@ -33,16 +33,16 @@ sys.path.insert(0, str(BACKEND_DIR))
 load_dotenv(BACKEND_DIR.parent / ".env")
 
 from app.core.config import TORTOISE_ORM  # noqa: E402
-from app.core.schema import upgrade_site_content_schema  # noqa: E402
+from app.core.migrations import migrate  # noqa: E402
 
 
 async def upgrade() -> None:
     await Tortoise.init(config=TORTOISE_ORM)
     try:
-        await upgrade_site_content_schema()
+        applied = await migrate()
     finally:
         await Tortoise.close_connections()
-    print("站点内容、文章回收站、待办提醒历史、评论审核与 API 请求记录结构升级完成，现有数据及阅读数已保留")
+    print("已完成迁移：" + "、".join(applied) if applied else "数据库结构已是最新版本")
 
 
 if __name__ == "__main__":

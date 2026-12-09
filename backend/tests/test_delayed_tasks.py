@@ -3,6 +3,7 @@ import asyncio
 import importlib
 import importlib.util
 import os
+import sys
 import threading
 import unittest
 from unittest.mock import patch
@@ -56,6 +57,7 @@ class DelayedTaskRedisTests(unittest.IsolatedAsyncioTestCase):
         self.unique = uuid4().hex
         self.target_name = "test.delayed." + self.unique
         self.keys = set()
+        self.tokens = set()
 
         def publish(name, *, kwargs, **options):
             # Real sync broker I/O must be moved off the Sanic event loop.
@@ -86,13 +88,16 @@ class DelayedTaskRedisTests(unittest.IsolatedAsyncioTestCase):
         self.target = target
 
     def track(self, kwargs):
-        self.keys.update((kwargs["window_key"], "delayed:job:" + kwargs["token"],
+        self.tokens.add(kwargs["token"])
+        self.keys.update(("delayed:dispatch:" + kwargs["token"], kwargs["window_key"], "delayed:job:" + kwargs["token"],
                           "delayed:lock:" + kwargs["token"]))
 
     async def asyncTearDown(self):
         self.publish_patch.stop()
         self.redis_patch.stop()
         self.wrapper.celery_app.tasks.pop(self.target_name, None)
+        if self.tokens:
+            await self.client.zrem(self.scheduler._RECOVERY_INDEX, *self.tokens)
         if self.keys:
             await self.client.delete(*self.keys)
         await self.client.aclose()
@@ -149,20 +154,55 @@ class DelayedTaskRedisTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.to_thread(self.invoke, self.published[0]["kwargs"])
         self.assertEqual(self.called, [("first", {"nested": {"revision": 1}})])
 
-    async def test_publish_failure_removes_only_its_gate_and_allows_rescheduling(self):
+    async def test_publisher_process_death_is_recovered_without_a_second_trigger(self):
+        # Kill a separate producer immediately after the atomic claim, before broker I/O.
+        source = """
+import asyncio, os, sys
+from redis.asyncio import Redis
+from app.core import delayed_tasks
+async def run():
+    client = Redis.from_url(sys.argv[1], decode_responses=True)
+    delayed_tasks._publish = lambda *_: os._exit(23)
+    await delayed_tasks.schedule_task_once(sys.argv[2], sys.argv[3], 120, args=["original"], redis_client=client)
+asyncio.run(run())
+"""
+        key = self.unique + "-crash"
+        producer = await asyncio.create_subprocess_exec(sys.executable, "-c", source, REDIS_URL, self.target_name, key)
+        self.assertEqual(await producer.wait(), 23)
+        _, _, window = self.scheduler._validated_payload(self.target_name, key, 120, [], {}, 300)
+        token = await self.client.get(window)
+        self.track({"window_key": window, "token": token})
+        # Move the simulated crash into the past; the original deadline is already due.
+        await self.client.hset("delayed:dispatch:" + token, "due", 0)
+        await self.client.zadd(self.scheduler._RECOVERY_INDEX, {token: 0})
+        recovered = await asyncio.gather(*(self.scheduler.recover_unconfirmed(self.client) for _ in range(5)))
+        self.assertEqual(sum(recovered), 1)
+        message, = self.published
+        self.assertEqual(message["kwargs"]["token"], token)
+        self.assertEqual(message["countdown"], 0)
+        await asyncio.to_thread(self.invoke, message["kwargs"])
+        self.assertEqual(self.called, [("original", {})])
+
+    async def test_missed_broker_confirmation_reuses_token_and_payload(self):
         def fail(name, **options):
             self.publish(name, **options)
-            raise RuntimeError("synthetic broker failure")
+            raise RuntimeError("synthetic ambiguous broker confirmation")
 
         with patch.object(self.scheduler.celery_app, "send_task", side_effect=fail):
             with self.assertRaises(RuntimeError):
                 await self.schedule(args=["first"])
         first = self.published[0]["kwargs"]
-        self.assertIsNone(await self.client.get(first["window_key"]))
-        self.assertIsNone(await self.client.get("delayed:job:" + first["token"]))
-        self.assertTrue(await self.schedule(args=["retry"]))
-        await asyncio.to_thread(self.invoke, self.published[1]["kwargs"])
-        self.assertEqual(self.called, [("retry", {})])
+        self.assertFalse(await self.schedule(args=["later"]))
+        self.assertEqual(await self.scheduler.recover_unconfirmed(self.client), 0)
+        await self.client.zadd(self.scheduler._RECOVERY_INDEX, {first["token"]: 0})
+        self.assertEqual(await self.scheduler.recover_unconfirmed(self.client), 1)
+        retry = self.published[1]
+        self.assertEqual(first, retry["kwargs"])
+        self.assertLessEqual(retry["countdown"], 120)
+        self.assertGreater(retry["countdown"], 0)
+        for message in self.published:
+            await asyncio.to_thread(self.invoke, message["kwargs"])
+        self.assertEqual(self.called, [("first", {})])
 
     async def test_publish_failure_does_not_delete_a_replacement_window(self):
         def replaced_then_failed(name, **options):
@@ -174,9 +214,12 @@ class DelayedTaskRedisTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await self.schedule()
         first = self.published[0]["kwargs"]
+        await self.client.zadd(self.scheduler._RECOVERY_INDEX, {first["token"]: 0})
+        self.assertEqual(await self.scheduler.recover_unconfirmed(self.client), 0)
         self.assertEqual(await self.client.get(first["window_key"]), "replacement-owner")
+        self.assertIsNone(await self.client.zscore(self.scheduler._RECOVERY_INDEX, first["token"]))
 
-    async def test_caller_cancellation_still_rolls_back_later_publish_failure(self):
+    async def test_caller_cancellation_keeps_failed_publication_recoverable(self):
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()
         payloads = []
 
@@ -200,15 +243,11 @@ class DelayedTaskRedisTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(finished.is_set())
             release.set()
             self.assertTrue(await asyncio.to_thread(finished.wait, 5))
-            # Give the background publisher its Redis rollback turn after the
-            # thread ends; no synchronous wait can block the running event loop.
-            for _ in range(100):
-                if await self.client.get(payloads[0]["window_key"]) is None:
-                    break
-                await asyncio.sleep(0.01)
-        self.assertIsNone(await self.client.get(payloads[0]["window_key"]))
-        self.assertIsNone(await self.client.get("delayed:job:" + payloads[0]["token"]))
-        self.assertTrue(await self.schedule())
+        first = payloads[0]
+        self.assertEqual(await self.client.get(first["window_key"]), first["token"])
+        await self.client.zadd(self.scheduler._RECOVERY_INDEX, {first["token"]: 0})
+        self.assertEqual(await self.scheduler.recover_unconfirmed(self.client), 1)
+        self.assertEqual(self.published[0]["kwargs"], first)
 
     async def test_caller_cancellation_preserves_later_successful_publication(self):
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()

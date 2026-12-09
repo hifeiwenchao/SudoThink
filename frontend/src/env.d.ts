@@ -7,6 +7,8 @@ declare module '*.vue' {
 }
 
 interface ImportMetaEnv {
+  readonly PUBLIC_SITE_URL: string
+  readonly ADMIN_SITE_HOST: string
   readonly VITE_API_BASE_URL: string
 }
 

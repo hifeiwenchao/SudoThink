@@ -67,9 +67,11 @@ services:
 
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: frontend/Dockerfile
       args:
+        PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-https://www.example.com}
+        ADMIN_SITE_HOST: ${ADMIN_SITE_HOST:-}
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
         CDN_BASE_URL: ${CDN_BASE_URL:-}
         OSS_STATIC_PREFIX: ${OSS_STATIC_PREFIX-static}

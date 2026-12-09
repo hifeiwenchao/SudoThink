@@ -1,4 +1,6 @@
 import { defineConfig, loadEnv } from 'vite'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolveSiteConfig, renderSiteNginx } from './site-config'
 import vue from '@vitejs/plugin-vue'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
@@ -6,7 +8,8 @@ import { fileURLToPath, URL } from 'node:url'
 
 export default defineConfig(({ mode, command }) => {
   const environmentDirectory = fileURLToPath(new URL('..', import.meta.url))
-  const env = loadEnv(mode, environmentDirectory, ['VITE_', 'CDN_BASE_URL', 'OSS_STATIC_PREFIX'])
+  const env = loadEnv(mode, environmentDirectory, ['VITE_', 'CDN_BASE_URL', 'OSS_STATIC_PREFIX', 'PUBLIC_SITE_URL', 'ADMIN_SITE_HOST'])
+  const site = resolveSiteConfig(env.PUBLIC_SITE_URL || undefined, env.ADMIN_SITE_HOST)
   const apiBase = env.VITE_API_BASE_URL || '/api'
   const cdnBase = env.CDN_BASE_URL
   let assetBase = '/'
@@ -27,7 +30,22 @@ export default defineConfig(({ mode, command }) => {
   return {
     envDir: environmentDirectory,
     base: assetBase,
-    plugins: [vue(), Components({
+    define: {
+      'import.meta.env.PUBLIC_SITE_URL': JSON.stringify(site.origin),
+      'import.meta.env.ADMIN_SITE_HOST': JSON.stringify(site.admin),
+    },
+    plugins: [{
+      name: 'site-proxy-config',
+      transformIndexHtml: html => html.replaceAll('@PUBLIC_ORIGIN@', site.origin),
+      writeBundle() {
+        const directory = new URL('./build/', import.meta.url)
+        mkdirSync(directory, { recursive: true })
+        for (const [template, name] of [['./nginx.conf', 'nginx.conf'], ['../nginx/conf.d/sudothink.conf', 'sudothink.conf']]) {
+          const source = readFileSync(new URL(template, import.meta.url), 'utf8')
+          writeFileSync(new URL(name, directory), renderSiteNginx(source, site))
+        }
+      },
+    }, vue(), Components({
       dts: false,
       resolvers: [ElementPlusResolver({ importStyle: 'css' })],
     })],
@@ -39,7 +57,7 @@ export default defineConfig(({ mode, command }) => {
     server: {
       host: '0.0.0.0',
       port: 8100,
-      allowedHosts: ['www.feiwenchao.com', 'admin.feiwenchao.com'],
+      allowedHosts: [site.host, site.admin],
       proxy: {
         [apiBase]: {
           target: 'http://localhost:8000',

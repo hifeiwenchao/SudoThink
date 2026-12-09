@@ -75,6 +75,36 @@ class ArticleVisibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(handler, "The authenticated editor detail endpoint is missing")
         return handler
 
+    async def test_demoted_author_cannot_write_with_existing_admin_token(self):
+        request = self.request(self.admin)
+        request.headers["Authorization"] = f"Bearer {create_access_token(self.admin.id, extra_claims={'is_admin': True})}"
+        await User.filter(id=self.admin.id).update(is_admin=False)
+        request.json = {"title": "Denied", "content": "body", "is_published": True}
+        for handler, args in ((public_articles.create_article, ()), (public_articles.update_article, (self.draft.id,)),
+                              (public_articles.delete_article, (self.draft.id,))):
+            with self.subTest(handler=handler.__name__), self.assertRaises(ForbiddenError):
+                await handler(request, *args)
+        await self.draft.refresh_from_db()
+        self.assertFalse(self.draft.is_published)
+        self.assertIsNone(self.draft.deleted_at)
+        self.assertFalse(await Article.filter(title="Denied").exists())
+
+    async def test_list_sorts_by_effective_publication_date_then_id(self):
+        first = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        later = first + timedelta(days=2)
+        # Old draft published today and a legacy row with no published_at.
+        await Article.filter(id=self.draft.id).update(is_published=True, created_at=first, published_at=later)
+        await Article.filter(id=self.published.id).update(created_at=first + timedelta(days=1))
+        request = self.request()
+        request.args = {"size": "1"}
+        async def first_id():
+            return json.loads((await public_articles.list_articles(request)).body)["data"]["items"][0]["id"]
+        self.assertEqual(await first_id(), self.draft.id)
+        await Article.filter(id=self.published.id).update(created_at=later)
+        self.assertEqual(await first_id(), self.published.id)
+        request.args["page"] = "2"
+        self.assertEqual(await first_id(), self.draft.id)
+
     async def test_public_cannot_read_draft_or_increment_its_views(self):
         with self.assertRaises(NotFoundError):
             await public_articles.get_article(self.request(), self.draft.id)

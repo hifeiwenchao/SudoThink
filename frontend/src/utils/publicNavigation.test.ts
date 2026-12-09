@@ -26,8 +26,8 @@ test('SEO updates existing DOM nodes and clears article metadata on navigation',
   const doc = dom.window.document
   setPageSeo({ title: '文章', description: '摘要', path: '/articles/2', image: '/cover.png', type: 'article' }, doc)
   assert.equal(doc.title, '文章 | SudoThink')
-  assert.equal(doc.querySelector('link[rel=canonical]')?.getAttribute('href'), 'https://www.feiwenchao.com/articles/2')
-  assert.equal(doc.querySelector('meta[property="og:image"]')?.getAttribute('content'), 'https://www.feiwenchao.com/cover.png')
+  assert.equal(doc.querySelector('link[rel=canonical]')?.getAttribute('href'), 'https://www.example.com/articles/2')
+  assert.equal(doc.querySelector('meta[property="og:image"]')?.getAttribute('content'), 'https://www.example.com/cover.png')
   setPageSeo(routeSeo('/login', true), doc)
   assert.equal(doc.querySelector('meta[name=robots]')?.getAttribute('content'), 'noindex, nofollow')
   assert.equal(doc.querySelector('meta[property="og:image"]'), null)
@@ -39,7 +39,7 @@ test('list back navigation uses history only for the matching safe homepage', ()
   const target = '/?q=vue&page=2#articles'
   assert.equal(canReturnToListHistory('/?page=2&q=vue#articles', target), true)
   assert.equal(canReturnToListHistory('/?q=vue&page=2', '/?q=vue&page=2'), true)
-  for (const previous of ['/about', '/articles/1', '/?q=other', '/', null, undefined, '//evil.test/', '/\\evil.test', 'https://www.feiwenchao.com/']) {
+  for (const previous of ['/about', '/articles/1', '/?q=other', '/', null, undefined, '//evil.test/', '/\\evil.test', 'https://www.example.com/']) {
     assert.equal(canReturnToListHistory(previous, target), false)
   }
   assert.equal(canReturnToListHistory('/about', '/'), false)

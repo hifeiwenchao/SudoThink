@@ -5,20 +5,14 @@ from sanic import Blueprint, Request
 from pydantic import ValidationError as PydanticValidationError
 
 from app.api.article import publication_iso, _serialize_for_edit, _positive_query_int, _list_fields
-from app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.core.response import success
-from app.middlewares.auth import login_required
+from app.middlewares.auth import admin_required
 from app.models.article import Article
-from app.models.user import User
 from app.models.about import AboutPage
 from app.schemas.featured import FeaturedArticlesIn
 
 bp = Blueprint("admin_articles", url_prefix="")
-
-
-def _ensure_admin(user: User) -> None:
-    if not user.is_admin:
-        raise ForbiddenError("admin only")
 
 
 async def _featured_data() -> dict:
@@ -30,16 +24,14 @@ async def _featured_data() -> dict:
 
 
 @bp.get('/articles/featured')
-@login_required
+@admin_required
 async def get_featured_articles_admin(request: Request):
-    _ensure_admin(request.ctx.user)
     return success(await _featured_data())
 
 
 @bp.put('/articles/featured')
-@login_required
+@admin_required
 async def save_featured_articles_admin(request: Request):
-    _ensure_admin(request.ctx.user)
     try:
         payload = FeaturedArticlesIn.model_validate(request.json)
     except PydanticValidationError as exc:
@@ -49,10 +41,9 @@ async def save_featured_articles_admin(request: Request):
 
 
 @bp.get("/articles/<aid:int>")
-@login_required
+@admin_required
 async def get_article_admin(request: Request, aid: int):
     """Read an article for editing without counting a public page view."""
-    _ensure_admin(request.ctx.user)
     article = await Article.get_or_none(id=aid, deleted_at__isnull=True)
     if article is None:
         raise NotFoundError("article not found")
@@ -60,10 +51,9 @@ async def get_article_admin(request: Request, aid: int):
 
 
 @bp.get("/articles")
-@login_required
+@admin_required
 async def list_all_articles(request: Request):
     """管理后台文章列表（包含未发布）。"""
-    _ensure_admin(request.ctx.user)
 
     page = _positive_query_int(request.args, "page", 1)
     size = _positive_query_int(request.args, "size", 10, 100)
@@ -106,10 +96,9 @@ async def list_all_articles(request: Request):
 
 
 @bp.delete("/articles/<aid:int>")
-@login_required
+@admin_required
 async def delete_article_admin(request: Request, aid: int):
     """管理后台删除文章。"""
-    _ensure_admin(request.ctx.user)
 
     article = await Article.get_or_none(id=aid, deleted_at__isnull=True)
     if article is None:
@@ -122,10 +111,9 @@ async def delete_article_admin(request: Request, aid: int):
 
 
 @bp.post("/articles/<aid:int>/restore")
-@login_required
+@admin_required
 async def restore_article_admin(request: Request, aid: int):
     """Restore without changing publication state or retained relations."""
-    _ensure_admin(request.ctx.user)
     article = await Article.get_or_none(id=aid, deleted_at__isnull=False)
     if article is None:
         raise NotFoundError("article not found")

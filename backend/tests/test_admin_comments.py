@@ -70,6 +70,12 @@ class AdminCommentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["code"], 0)
         return body["data"]
 
+    async def test_pending_list_excludes_comments_on_trashed_articles(self):
+        await Article.filter(id=self.published.id).update(deleted_at=datetime.now(timezone.utc))
+        result = self.data(await comments.list_comments(self.request(self.admin, status="pending")))
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["items"][0]["article"]["id"], self.draft.id)
+
     async def test_default_and_all_status_include_every_state_with_private_review_context(self):
         for args in ({}, {"status": "all"}):
             with self.subTest(args=args):

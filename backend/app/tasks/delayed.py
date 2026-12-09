@@ -118,3 +118,11 @@ def execute_once(
                 client.close()
             except Exception:
                 pass
+
+
+@celery_app.task(name="app.tasks.delayed.recover_unconfirmed", ignore_result=True)
+def recover_unconfirmed_deliveries() -> int:
+    from app.celery_runtime import run_with_worker_resources
+    from app.core.delayed_tasks import recover_unconfirmed
+
+    return run_with_worker_resources(recover_unconfirmed)

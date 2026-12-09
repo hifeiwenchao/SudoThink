@@ -65,8 +65,8 @@ async def record_article_view(article: Article) -> int:
             _PERSIST_TASK, str(article.id), 120, args=[article.id], redis_client=redis,
         )
     except Exception as exc:
-        # Keep the incremented total. A later visit can retry publishing if the
-        # scheduler could not create this window; do not fail the public read.
+        # Redis retains the total. Unconfirmed dispatches are recovered by beat;
+        # a later visit can retry if Redis never recorded the window.
         logger.warning("Article view persistence scheduling failed (%s)", type(exc).__name__)
     return total
 

@@ -27,15 +27,19 @@ RABBITMQ_HOST=rabbitmq
 
 ## 站点域名配置
 
-公开站点与管理站点共用前端，通过主机名区分。构建前修改以下配置：
+公开站点与管理站点共用前端。构建前在根目录 `.env` 填写以下配置，供 Vite、前后端链接和 NGINX 使用。
 
-- [frontend/src/site.ts](../frontend/src/site.ts)：`ADMIN_SITE_HOST` 填管理域名，`PUBLIC_SITE_URL` 填公开站点完整首页地址。
-- [nginx/conf.d/sudothink.conf](../nginx/conf.d/sudothink.conf)：替换公开、管理及裸域的 `server_name`、裸域跳转目标和证书路径。
-- `.env`：`CORS_ORIGINS` 填两个站点的准确 Origin；`PUBLIC_SITE_URL` 填公开站点完整 Origin（例如 `https://www.example.com`），用于站点地图，与前端地址保持一致。
+```dotenv
+PUBLIC_SITE_URL=https://www.example.com
+ADMIN_SITE_HOST=admin.example.com
+CORS_ORIGINS=https://www.example.com,https://admin.example.com
+```
+
+`PUBLIC_SITE_URL` 是公开站点的 Origin，可包含端口。`ADMIN_SITE_HOST` 只填管理主机名。较早的安装如果只设置了 `PUBLIC_SITE_URL=https://www.example.com`，构建会采用 `admin.example.com`。两个域名都会加入 Vite 开发服务器白名单。
 
 ## 本地域名调试
 
-将 `site.ts` 的 `ADMIN_SITE_HOST` 改为 `admin.sudothink.test`，`PUBLIC_SITE_URL` 改为 `http://sudothink.test:8100/`。在 [vite.config.ts](../frontend/vite.config.ts) 的 `server.allowedHosts` 加入这两个本地域名并重启 Vite，在 `/etc/hosts` 加入：
+在本地 `.env` 设置 `PUBLIC_SITE_URL=http://sudothink.test:8100`、`ADMIN_SITE_HOST=admin.sudothink.test` 并重启 Vite，在 `/etc/hosts` 加入：
 
 ```text
 127.0.0.1 sudothink.test
@@ -73,7 +77,7 @@ Docker 镜像加速、APT 软件源和 pip 包源相互独立。构建较慢时�
 | 完整证书链 | `/etc/ssl/depends/example.com/fullchain.pem` |
 | 证书私钥 | `/etc/ssl/depends/example.com/privkey.pem` |
 
-`example.com` 是证书目录示例，部署时按实际域名目录替换，并同步修改 [nginx/conf.d/sudothink.conf](../nginx/conf.d/sudothink.conf) 中的 `ssl_certificate`、`ssl_certificate_key` 路径。
+`example.com` 是证书目录示例，部署时按实际域名目录挂载。构建按公开主机名选择证书目录，`www.` 开头时去除该前缀，同时生成裸域跳转。若证书使用其他目录，在安装前修改生成文件中的证书路径。
 
 在外部 NGINX 的 Compose 服务中发布 `80` 和 `443` 端口，并将宿主机证书根目录只读挂载到 `/etc/ssl/depends`。例如，将以下配置合并到已有的外部 NGINX 服务中，保留该服务原有的其他配置；已有 `/etc/ssl/depends` 根目录挂载可直接复用：
 
@@ -88,11 +92,11 @@ volumes:
 
 宿主机 `/path/to/certs/example.com` 目录中必须已存在 `fullchain.pem` 和 `privkey.pem`，且外部 NGINX 能读取这两个文件。端口和挂载由外部 NGINX 的 Compose 管理；修改后在其 Compose 项目中重建 NGINX 容器，使配置生效。
 
-应用启动、域名和证书配置完成后，将独立站点文件放入外部 NGINX 的 `conf.d` 挂载目录，再检查并重载配置。目标目录需要映射到容器内已被 NGINX 加载的配置目录：
+应用启动、域名和证书配置完成后，导出前端镜像中生成的配置到外部 NGINX 的 `conf.d` 挂载目录并重载。直接使用 npm 构建时，外部站点文件位于 `frontend/build/sudothink.conf`，前端容器配置位于 `frontend/build/nginx.conf`。仓库中的两个同名文件是构建模板。
 
 ```bash
 cd /path/to/SudoThink
-cp nginx/conf.d/sudothink.conf /path/to/nginx/conf.d/sudothink.conf
+docker compose cp frontend:/opt/sudothink/sudothink.conf /path/to/nginx/conf.d/sudothink.conf
 docker exec nginx-container nginx -t && docker exec nginx-container nginx -s reload
 ```
 
@@ -331,6 +335,6 @@ TRUSTED_PROXY_CIDRS=172.30.0.0/24
 
 已有安装先按 README 更新流程执行 `python scripts/upgrade_site_content.py`，幂等补齐文章回收时间及索引、创建待办提醒历史表，再同时更新 backend、worker、beat。原有文章和待办不删除，提醒历史从本次升级后开始记录。
 
-在 `.env` 设置 `PUBLIC_SITE_URL=https://www.example.com` 为实际公开站点地址（HTTP/HTTPS Origin，不含路径），用于后端 sitemap 和 robots；同时保持 `frontend/src/site.ts` 的公开地址一致。替换 NGINX 配置中的公开和管理域名，重载后检查根目录 `/sitemap.xml` 与 `/robots.txt`，管理站应禁止抓取。默认 example.com 仅为模板，未填写真实地址时索引也会使用该示例域名。
+在 `.env` 设置 `PUBLIC_SITE_URL=https://www.example.com` 为实际公开站点地址（HTTP/HTTPS Origin，不含路径），用于后端 sitemap 和 robots。构建前端并安装生成的 NGINX 配置，重载后检查根目录 `/sitemap.xml` 与 `/robots.txt`，管理站应禁止抓取。默认 example.com 仅为模板，未填写真实地址时索引也会使用该示例域名。
 
 请求日志保留期限固定 7 天，无需配置。需运行 worker 和 beat，每小时执行分批清理；升级后已有超过 7 天的日志会在任务执行时删除。发布流程保持原来的 Git 拉取、构建和资源发布步骤。

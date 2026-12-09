@@ -40,7 +40,7 @@ async def batch_review_comments(request: Request):
     if not isinstance(action, str) or action not in {"approve", "reject"}:
         raise ValidationError("审核操作必须为 approve 或 reject")
     async with in_transaction() as connection:
-        records = await Comment.filter(id__in=ids).using_db(connection).select_for_update()
+        records = await Comment.filter(id__in=ids, article__deleted_at__isnull=True).using_db(connection).select_for_update()
         if len(records) != len(ids):
             raise ValidationError("部分评论不存在，请刷新后重试")
         updated = await Comment.filter(id__in=ids).using_db(connection).update(
@@ -61,7 +61,7 @@ async def list_comments(request: Request):
     if not isinstance(status, str) or status not in {"all", "pending", "approved", "rejected"}:
         raise ValidationError("评论状态必须为 all、pending、approved 或 rejected")
 
-    qs = Comment.all()
+    qs = Comment.filter(article__deleted_at__isnull=True)
     if "article_id" in request.args:
         raw = request.args.get("article_id")
         if not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal():

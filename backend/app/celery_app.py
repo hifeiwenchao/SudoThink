@@ -7,6 +7,11 @@ from app.core.config import settings
 
 
 BEAT_SCHEDULE: dict = {
+    "recover-unconfirmed-deliveries": {
+        "task": "app.tasks.delayed.recover_unconfirmed",
+        "schedule": 30.0,
+        "options": {"expires": 30},
+    },
     "publish-due-articles": {
         "task": "app.tasks.publication.publish_due_articles",
         "schedule": 60.0,

@@ -1,0 +1,12 @@
+**
+!frontend
+!frontend/**
+!nginx
+!nginx/conf.d
+!nginx/conf.d/sudothink.conf
+frontend/node_modules/
+frontend/build/
+frontend/dist/
+frontend/.env*
+frontend/*.tsbuildinfo
+**/.DS_Store

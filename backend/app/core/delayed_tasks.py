@@ -5,58 +5,56 @@ import asyncio
 import hashlib
 import json
 import re
-from dataclasses import dataclass
 from uuid import uuid4
 
 from app.celery_app import celery_app
 
 _PENDING_GRACE_SECONDS = 7 * 86400
 _WRAPPER_TASK = "app.tasks.delayed.execute_once"
+# Entries stay here only until RabbitMQ confirms receipt. Redis time controls
+# both publisher leases and the deadline across application and worker hosts.
+_RECOVERY_INDEX = "delayed:unconfirmed"
+_PUBLISH_LEASE_SECONDS = 30
 _CLAIM_WINDOW = """
 if redis.call('EXISTS', KEYS[1]) == 1 then
     return 0
 end
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('SET', KEYS[2], 'pending', 'EX', ARGV[2])
+redis.call('HSET', KEYS[3], 'payload', ARGV[3], 'due', now + 1000 * tonumber(ARGV[4]), 'window', KEYS[1])
+redis.call('EXPIRE', KEYS[3], ARGV[2])
+redis.call('ZADD', KEYS[4], now + 1000 * tonumber(ARGV[5]), ARGV[1])
 return 1
 """
-_CANCEL_WINDOW = """
-if redis.call('GET', KEYS[1]) == ARGV[1] and redis.call('EXISTS', KEYS[3]) == 0 then
-    redis.call('DEL', KEYS[1], KEYS[2])
-    return 1
+_LEASE_UNCONFIRMED = """
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+local token = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now, 'LIMIT', 0, 1)[1]
+if not token then return {} end
+local key = 'delayed:dispatch:' .. token
+local record = redis.call('HMGET', key, 'payload', 'due', 'window')
+if not record[1] or redis.call('GET', record[3]) ~= token
+        or redis.call('GET', 'delayed:job:' .. token) ~= 'pending' then
+    redis.call('ZREM', KEYS[1], token)
+    redis.call('DEL', key)
+    return {token}
 end
-return 0
+redis.call('ZADD', KEYS[1], now + 1000 * tonumber(ARGV[1]), token)
+return {token, record[1], math.max(0, math.ceil((tonumber(record[2]) - now) / 1000))}
 """
-_PUBLISH_OPERATIONS: set[asyncio.Task] = set()
-_SHIELD_OPERATIONS: set[asyncio.Future] = set()
-
-
-@dataclass
-class _PublishFailure:
-    error: Exception
-
-
-def _consume_publish_operation(operation: asyncio.Task) -> None:
-    _PUBLISH_OPERATIONS.discard(operation)
-
-
-def _consume_shield_result(shielded: asyncio.Future) -> None:
-    # When the request is cancelled, shield itself becomes cancelled while the
-    # owned operation continues. Retrieve a later publish exception as well as
-    # the inner task's exception to avoid asyncio's unhandled-future warning.
-    try:
-        shielded.exception()
-    except BaseException:
-        pass
-    finally:
-        _SHIELD_OPERATIONS.discard(shielded)
+_CONFIRM_PUBLISH = """
+redis.call('ZREM', KEYS[1], ARGV[1])
+return redis.call('DEL', KEYS[2])
+"""
 
 
 def _publish(payload, delay_seconds, execution_timeout):
     # Use a bounded, dedicated connection rather than waiting for a pooled
     # producer or retrying a broken broker while an HTTP request awaits us.
     with celery_app.connection_for_write(
-        connect_timeout=5, transport_options={"read_timeout": 5, "write_timeout": 5},
+        connect_timeout=5, transport_options={"read_timeout": 5, "write_timeout": 5, "confirm_publish": True},
     ) as connection:
         celery_app.send_task(
             _WRAPPER_TASK, kwargs=payload, connection=connection, retry=False,
@@ -101,7 +99,7 @@ async def schedule_task_once(
 
     任务成功或耗尽重试后释放窗口。调用目标必须为同步、幂等的 Celery
     任务；任务失败和 worker 中断可能造成重试，不提供恰好一次副作用保证。
-    Redis 或消息投递失败向调用方传播；投递失败会撤销尚未执行的本次窗口。
+    Redis 或消息投递失败向调用方传播。已写入 Redis 的未确认投递由恢复任务接管。
     """
     args, kwargs, window_key = _validated_payload(
         task_name, dedupe_key, delay_seconds, args, kwargs, execution_timeout,
@@ -111,50 +109,37 @@ async def schedule_task_once(
         redis_client = get_redis()
     token = uuid4().hex
     state_key = "delayed:job:" + token
-    lock_key = "delayed:lock:" + token
+    payload = {
+        "token": token, "window_key": window_key, "task_name": task_name,
+        "args": args, "kwargs": kwargs, "execution_timeout": execution_timeout,
+    }
+    claimed = await redis_client.eval(
+        _CLAIM_WINDOW, 4, window_key, state_key, "delayed:dispatch:" + token, _RECOVERY_INDEX,
+        token, delay_seconds + _PENDING_GRACE_SECONDS, json.dumps(payload, allow_nan=False),
+        delay_seconds, _PUBLISH_LEASE_SECONDS,
+    )
+    if not claimed:
+        return False
+    await _publish_and_confirm(redis_client, payload, delay_seconds)
+    return True
 
-    async def _claim_and_publish() -> bool | _PublishFailure:
-        try:
-            claimed = await redis_client.eval(
-                _CLAIM_WINDOW, 2, window_key, state_key, token,
-                delay_seconds + _PENDING_GRACE_SECONDS,
-            )
-            if not claimed:
-                return False
-            try:
-                await asyncio.to_thread(
-                    _publish,
-                    {
-                        "token": token, "window_key": window_key, "task_name": task_name,
-                        "args": args, "kwargs": kwargs, "execution_timeout": execution_timeout,
-                    },
-                    delay_seconds,
-                    execution_timeout,
-                )
-            except Exception as error:
-                try:
-                    # A broker error can be ambiguous: do not cancel a job already executing.
-                    await redis_client.eval(_CANCEL_WINDOW, 3, window_key, state_key, lock_key, token)
-                except Exception:
-                    # Preserve the broker error; Redis TTL remains the fallback for cleanup.
-                    pass
-                return _PublishFailure(error)
-            return True
-        except Exception as error:
-            # Return failures as values so a cancelled caller cannot leave an
-            # exception-bearing shielded task for the event loop to report.
-            return _PublishFailure(error)
 
-    # Shield the operation so cancellation of the HTTP handler cannot strand a
-    # seven-day gate while a broker publish is still in flight. Keep a strong
-    # reference and retrieve its eventual exception after the caller is gone.
-    operation = asyncio.create_task(_claim_and_publish())
-    _PUBLISH_OPERATIONS.add(operation)
-    operation.add_done_callback(_consume_publish_operation)
-    shielded = asyncio.shield(operation)
-    _SHIELD_OPERATIONS.add(shielded)
-    shielded.add_done_callback(_consume_shield_result)
-    result = await shielded
-    if isinstance(result, _PublishFailure):
-        raise result.error
-    return result
+async def _publish_and_confirm(redis_client, payload, countdown):
+    await asyncio.to_thread(_publish, payload, countdown, payload["execution_timeout"])
+    token = payload["token"]
+    await redis_client.eval(_CONFIRM_PUBLISH, 2, _RECOVERY_INDEX, "delayed:dispatch:" + token, token)
+
+
+async def recover_unconfirmed(redis_client, *, batch_size=50) -> int:
+    """Republish expired leases with the original token, arguments and deadline."""
+    published = 0
+    for _ in range(batch_size):
+        entry = await redis_client.eval(_LEASE_UNCONFIRMED, 1, _RECOVERY_INDEX, _PUBLISH_LEASE_SECONDS)
+        if not entry:
+            break
+        if len(entry) == 1:  # An expired or completed job was removed from the index.
+            continue
+        _, raw_payload, countdown = entry
+        await _publish_and_confirm(redis_client, json.loads(raw_payload), countdown)
+        published += 1
+    return published

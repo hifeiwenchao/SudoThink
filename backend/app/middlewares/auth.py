@@ -7,7 +7,7 @@ from typing import Callable
 import jwt
 from sanic import Request
 
-from app.core.exceptions import UnauthorizedError
+from app.core.exceptions import ForbiddenError, UnauthorizedError
 from app.core.security import decode_token
 from app.models.user import User
 
@@ -40,3 +40,15 @@ def login_required(handler: Callable) -> Callable:
         return await handler(request, *args, **kwargs)
 
     return _wrapper
+
+
+def admin_required(handler: Callable) -> Callable:
+    """Authorize the current database role, including for tokens issued before a demotion."""
+    @login_required
+    @wraps(handler)
+    async def wrapper(request: Request, *args, **kwargs):
+        if not request.ctx.user.is_admin:
+            raise ForbiddenError("admin only")
+        return await handler(request, *args, **kwargs)
+
+    return wrapper

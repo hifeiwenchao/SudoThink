@@ -7,12 +7,12 @@ from sanic import Blueprint, Request
 from slugify import slugify
 from tortoise.transactions import in_transaction
 from tortoise.expressions import Case, Q, Subquery, When
-from tortoise.functions import Count
+from tortoise.functions import Coalesce, Count
 
 from app.core.article_views import record_article_view
-from app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.core.response import success
-from app.middlewares.auth import login_required
+from app.middlewares.auth import admin_required
 from app.models.article import Article
 from app.models.category import Category
 from app.models.tag import Tag
@@ -159,7 +159,7 @@ async def list_articles(request: Request):
         fields.append("search_text")
     total = await qs.count()
     articles = (
-        await qs.order_by("-created_at", "-id")
+        await qs.annotate(listed_at=Coalesce("published_at", Article._meta.basetable.created_at)).order_by("-listed_at", "-id")
         .offset((page - 1) * size)
         .limit(size)
         .only(*fields).prefetch_related("author", "category", "tags")
@@ -190,7 +190,7 @@ async def get_article(request: Request, aid: int):
 
 
 @bp.post("")
-@login_required
+@admin_required
 async def create_article(request: Request):
     try:
         payload = ArticleCreateIn(**(request.json or {}))
@@ -229,7 +229,7 @@ async def create_article(request: Request):
 
 
 @bp.put("/<aid:int>")
-@login_required
+@admin_required
 async def update_article(request: Request, aid: int):
     try:
         payload = ArticleUpdateIn(**(request.json or {}))
@@ -243,8 +243,6 @@ async def update_article(request: Request, aid: int):
         article = await Article.filter(id=aid, deleted_at__isnull=True).select_for_update().first()
         if article is None:
             raise NotFoundError("article not found")
-        if article.author_id != request.ctx.user.id and not request.ctx.user.is_admin:
-            raise ForbiddenError("no permission")
         if data.get("scheduled_publish_at") is not None and (article.is_published or data.get("is_published")):
             raise ValidationError("已发布文章不能设置定时发布，请先转为草稿")
         if data.get("is_published"):
@@ -282,13 +280,11 @@ async def update_article(request: Request, aid: int):
 
 
 @bp.delete("/<aid:int>")
-@login_required
+@admin_required
 async def delete_article(request: Request, aid: int):
     article = await Article.get_or_none(id=aid, deleted_at__isnull=True)
     if article is None:
         raise NotFoundError("article not found")
-    if article.author_id != request.ctx.user.id and not request.ctx.user.is_admin:
-        raise ForbiddenError("no permission")
     article.deleted_at = datetime.now(timezone.utc)
     article.scheduled_publish_at = None
     await article.save(update_fields=["deleted_at", "scheduled_publish_at", "updated_at"])
