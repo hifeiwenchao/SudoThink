@@ -1,127 +1,84 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Back, ChatLineRound, CircleCheck, DataAnalysis, Document, Folder, Headset, Present, PriceTag, Setting, UserFilled } from '@element-plus/icons-vue'
+import { ArrowDown, Back, ChatLineRound, CircleCheck, DataAnalysis, Document, Folder, Headset, Present, PriceTag, Setting, UserFilled } from '@element-plus/icons-vue'
 import { PUBLIC_SITE_URL } from '@/site'
 
+const groups = [
+  { label: '工作台', links: [
+    { to: '/admin', label: '概览', icon: DataAnalysis },
+    { to: '/admin/todos', label: '待办事项', icon: CircleCheck },
+  ] },
+  { label: '内容管理', links: [
+    { to: '/admin/articles', label: '文章管理', icon: Document },
+    { to: '/admin/comments', label: '评论管理', icon: ChatLineRound },
+    { to: '/admin/categories', label: '分类管理', icon: Folder },
+    { to: '/admin/tags', label: '标签管理', icon: PriceTag },
+  ] },
+  { label: '站点设置', links: [
+    { to: '/admin/about', label: '关于我', icon: UserFilled },
+    { to: '/admin/donations', label: '打赏设置', icon: Present },
+    { to: '/admin/music', label: '音乐设置', icon: Headset },
+    { to: '/admin/operations', label: '运维管理', icon: Setting },
+  ] },
+]
 const route = useRoute()
+const current = computed(() => groups.flatMap(group => group.links).find(link => link.to === route.path)?.label || '管理后台')
+const expanded = ref(false)
+const toggle = ref<HTMLButtonElement>()
+function closeMenu() {
+  if (!expanded.value) return
+  expanded.value = false
+  toggle.value?.focus({ preventScroll: true })
+}
+watch(() => route.path, closeMenu)
 </script>
 
 <template>
   <div class="admin-layout">
-    <el-container>
-      <el-aside width="200px" class="sidebar">
-        <div class="sidebar-brand"><span class="sidebar-mark" aria-hidden="true">&gt;_</span><h3 class="logo">管理后台</h3></div>
-        <el-menu :default-active="route.path" router>
-          <el-menu-item index="/admin">
-            <el-icon aria-hidden="true"><DataAnalysis /></el-icon>
-            <span>概览</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/articles">
-            <el-icon aria-hidden="true"><Document /></el-icon>
-            <span>文章管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/comments">
-            <el-icon aria-hidden="true"><ChatLineRound /></el-icon>
-            <span>评论管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/categories">
-            <el-icon aria-hidden="true"><Folder /></el-icon>
-            <span>分类管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/tags">
-            <el-icon aria-hidden="true"><PriceTag /></el-icon>
-            <span>标签管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/donations">
-            <el-icon aria-hidden="true"><Present /></el-icon>
-            <span>打赏设置</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/music">
-            <el-icon aria-hidden="true"><Headset /></el-icon>
-            <span>音乐设置</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/operations">
-            <el-icon aria-hidden="true"><Setting /></el-icon>
-            <span>运维管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/todos">
-            <el-icon aria-hidden="true"><CircleCheck /></el-icon>
-            <span>待办事项</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/about">
-            <el-icon aria-hidden="true"><UserFilled /></el-icon>
-            <span>关于我</span>
-          </el-menu-item>
-        </el-menu>
-        <a :href="PUBLIC_SITE_URL" class="return-link">
-          <el-icon aria-hidden="true"><Back /></el-icon>
-          <span>返回前台</span>
-        </a>
-      </el-aside>
-      <el-main class="main">
-        <RouterView />
-      </el-main>
-    </el-container>
+    <aside class="sidebar" @keydown.esc="closeMenu">
+      <button ref="toggle" type="button" class="mobile-toggle" :aria-expanded="expanded" aria-controls="admin-navigation" @click="expanded = !expanded">
+        <span>后台导航</span><strong>{{ current }}</strong><el-icon aria-hidden="true"><ArrowDown /></el-icon>
+      </button>
+      <nav id="admin-navigation" aria-label="后台导航" :class="{ expanded }">
+        <div v-for="group in groups" :key="group.label" class="menu-group">
+          <p>{{ group.label }}</p>
+          <RouterLink v-for="link in group.links" :key="link.to" :to="link.to" class="menu-link" exact-active-class="selected" @click="link.to === route.path && closeMenu()">
+            <el-icon aria-hidden="true"><component :is="link.icon" /></el-icon>{{ link.label }}
+          </RouterLink>
+        </div>
+        <a :href="PUBLIC_SITE_URL" class="return-link"><el-icon aria-hidden="true"><Back /></el-icon>返回前台</a>
+      </nav>
+    </aside>
+    <div class="main"><RouterView /></div>
   </div>
 </template>
 
 <style scoped>
-.admin-layout {
-  min-height: 100vh;
-  background: var(--app-page-bg);
-}
-.sidebar {
-  background: var(--app-surface);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--app-radius-lg);
-  align-self: flex-start;
-  position: sticky;
-  top: 20px;
-  max-height: calc(100dvh - 40px);
-  padding: 8px;
-}
-.sidebar-brand { display: flex; align-items: center; gap: 9px; padding: 12px 12px 20px; }
-.sidebar-mark { font-family: monospace; font-size: 20px; color: var(--el-color-primary); }
-.sidebar :deep(.el-menu) { border: 0; }
-.sidebar :deep(.el-menu-item) { height: 44px; border-radius: 8px; margin-bottom: 4px; }
-.sidebar :deep(.el-menu-item.is-active) { background: var(--el-color-primary-light-9); font-weight: 600; }
-.logo {
-  margin: 0;
-  padding: 0;
-  font-size: 16px;
-  text-align: center;
-  color: var(--el-text-color-primary);
-}
-.return-link {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  box-sizing: border-box;
-  height: 44px;
-  margin-top: 12px;
-  padding: 0 12px;
-  border-top: 1px solid var(--el-border-color-lighter);
-  color: var(--el-text-color-primary);
-  font-size: 14px;
-  text-decoration: none;
-}
-.return-link :deep(.el-icon) { flex: 0 0 24px; font-size: 18px; }
-.return-link:hover { color: var(--el-color-primary); background: var(--el-menu-hover-bg-color, var(--el-color-primary-light-9)); }
-.return-link:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
-.main {
-  padding: 4px 0 24px 28px;
-  min-width: 0;
-  overflow: visible;
-}
-.admin-layout > :deep(.el-container) { max-width: 1600px; margin: 0 auto; gap: 0; }
-@media (max-width: 700px) {
-  .admin-layout > :deep(.el-container) { flex-direction: column; }
-  .sidebar { position: static; width: 100%; max-width: 100%; max-height: none; padding: 6px; border-radius: 12px; }
-  .sidebar-brand { display: none; }
-  .logo { text-align: left; padding: 0; }
-  .sidebar :deep(.el-menu) { display: flex; overflow-x: auto; border-right: 0; }
-  .sidebar :deep(.el-menu-item) { flex-shrink: 0; padding: 0 14px; height: 44px; margin: 0 4px 0 0; }
-  .return-link { display: none; }
-  .main { padding: 24px 0; }
+.admin-layout { display: grid; grid-template-columns: 195px minmax(0, 1fr); align-items: start; gap: clamp(20px, 2.6vw, 40px); max-width: 1520px; margin: 0 auto; }
+.sidebar { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; scrollbar-width: thin; background: var(--app-surface); border: 1px solid var(--el-border-color-light); border-radius: var(--app-radius); padding: 10px; }
+.menu-group + .menu-group { margin-top: 16px; }
+.menu-group p { margin: 8px 12px 5px; font-size: 12px; font-weight: 600; color: var(--el-text-color-secondary); }
+.menu-link, .return-link { display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 6px 12px; font-size: 14px; color: var(--el-text-color-regular); border-radius: 6px; }
+.menu-link .el-icon, .return-link .el-icon { font-size: 17px; }
+.menu-link:hover, .return-link:hover { background: var(--el-fill-color-light); color: var(--el-text-color-primary); }
+.menu-link.selected { background: var(--el-color-primary-light-9); color: var(--el-text-color-primary); font-weight: 650; box-shadow: inset 3px 0 var(--el-color-primary); }
+.menu-link.selected .el-icon { color: var(--el-color-primary); }
+.return-link { margin-top: 12px; border-top: 1px solid var(--el-border-color-lighter); border-radius: 0; }
+.main { min-width: 0; }
+.mobile-toggle { display: none; }
+@media (max-width: 760px) {
+  .admin-layout { display: block; }
+  .sidebar { position: static; max-height: none; overflow: visible; padding: 0; margin-bottom: 18px; }
+  .mobile-toggle { display: flex; align-items: center; width: 100%; min-height: 46px; gap: 10px; padding: 8px 14px; border: 0; border-radius: inherit; background: transparent; color: var(--el-text-color-primary); cursor: pointer; }
+  .mobile-toggle span { font-size: 13px; color: var(--el-text-color-secondary); }
+  .mobile-toggle strong { margin-left: auto; font-weight: 600; }
+  .mobile-toggle[aria-expanded=true] .el-icon { transform: rotate(180deg); }
+  nav { display: none; }
+  nav.expanded { display: block; padding: 8px; border-top: 1px solid var(--el-border-color-light); }
+  .menu-group { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .menu-group p { grid-column: 1 / -1; }
+  .menu-group + .menu-group { margin-top: 8px; }
+  .menu-link { min-height: 44px; }
 }
 </style>

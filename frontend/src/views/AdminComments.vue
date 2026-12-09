@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, type AdminArticleBrief, type AdminComment, type CommentFilters, type CommentStatus } from '@/api/admin'
 import http from '@/api/http'
@@ -10,7 +11,17 @@ const list = ref<AdminComment[]>([])
 const total = ref(0)
 const page = ref(1)
 const articleId = ref(0)
-const status = ref<CommentStatus>('all')
+const route = useRoute()
+const router = useRouter()
+const status = computed<CommentStatus>({
+  get() {
+    const value = route.query.status
+    return value === 'pending' || value === 'approved' || value === 'rejected' ? value : 'all'
+  },
+  set(value) {
+    void router.replace({ query: { ...route.query, status: value === 'all' ? undefined : value } })
+  },
+})
 const loading = ref(false)
 const error = ref('')
 const actingId = ref<number | null>(null)

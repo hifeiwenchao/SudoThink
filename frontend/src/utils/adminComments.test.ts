@@ -10,7 +10,7 @@ import type { AdminComment, AdminArticleBrief, PageResp } from '../api/admin'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://admin.example.com/', pretendToBeVisual: true })
 Object.assign(globalThis, {
-  window: dom.window, document: dom.window.document, Document: dom.window.Document,
+  window: dom.window, history: dom.window.history, document: dom.window.document, Document: dom.window.Document,
   Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement,
   Node: dom.window.Node, MutationObserver: dom.window.MutationObserver,
   MouseEvent: dom.window.MouseEvent,
@@ -21,6 +21,7 @@ Object.assign(globalThis, {
   ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
 })
 const { createApp, nextTick } = await import('vue')
+const { createRouter, createMemoryHistory } = await import('vue-router')
 const { default: ElementPlus } = await import('element-plus')
 const folder = mkdtempSync(fileURLToPath(new URL('../../node_modules/.admin-comments-test-', import.meta.url)))
 after(() => { rmSync(folder, { recursive: true, force: true }); dom.window.close() })
@@ -78,6 +79,7 @@ async function mount(options: {
   articles?: (params: Request['params']) => Promise<PageResp<AdminArticleBrief>>
   post?: (url: string, body?: unknown) => Promise<unknown>
   confirm?: () => Promise<unknown>
+  path?: string
   realConfirm?: boolean
 } = {}) {
   const requests: Request[] = []
@@ -95,12 +97,28 @@ async function mount(options: {
   const container = document.createElement('div')
   document.body.append(container)
   const app = createApp(AdminComments)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/comments', component: AdminComments }] })
+  await router.push(options.path ?? '/admin/comments')
+  app.use(router)
   app.use(ElementPlus)
   const instance = app.mount(container) as unknown as { $: { setupState: State } }
   await settle()
-  return { container, state: instance.$.setupState, requests, posts, bodies, unmount: () => { app.unmount(); container.remove() } }
+  return { router, container, state: instance.$.setupState, requests, posts, bodies, unmount: () => { app.unmount(); container.remove() } }
 }
 function commentRequests(requests: Request[]) { return requests.filter((request) => request.url.startsWith('/admin/comments')) }
+
+test('pending link filters the first request and supports clearing and reopening the filter', async t => {
+  const view = await mount({ path: '/admin/comments?status=pending' })
+  t.after(view.unmount)
+  assert.deepEqual(commentRequests(view.requests).map(request => request.params.status), ['pending'])
+  view.state.status = 'all'
+  await settle()
+  assert.equal(view.router.currentRoute.value.query.status, undefined)
+  assert.equal(commentRequests(view.requests).at(-1)?.params.status, undefined)
+  await view.router.push('/admin/comments?status=pending')
+  await settle()
+  assert.equal(commentRequests(view.requests).at(-1)?.params.status, 'pending')
+})
 
 test('batch review uses current-page selection and retains it after failure for retry', async t => {
   let fail = true

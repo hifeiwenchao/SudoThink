@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import ts from 'typescript'
 const dom = new JSDOM('<html><body></body></html>', { url: 'https://admin.example.com/', pretendToBeVisual: true })
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, Document: dom.window.Document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, getComputedStyle: dom.window.getComputedStyle, requestAnimationFrame: dom.window.requestAnimationFrame, cancelAnimationFrame: dom.window.cancelAnimationFrame, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } })
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, Document: dom.window.Document, MouseEvent: dom.window.MouseEvent, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, getComputedStyle: dom.window.getComputedStyle, requestAnimationFrame: dom.window.requestAnimationFrame, cancelAnimationFrame: dom.window.cancelAnimationFrame, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } })
 const { createApp, nextTick } = await import('vue')
 const { default: ElementPlus } = await import('element-plus')
 const folder = mkdtempSync(fileURLToPath(new URL('../../node_modules/.admin-articles-', import.meta.url)))
@@ -115,7 +115,13 @@ test('a slow old response cannot overwrite a newer article search', async () => 
 test('featured article settings support clear and explicit save from article management', async () => {
   const view = await mount(async () => ({ items: [row], total: 1 }))
   try {
-    assert.match(view.container.textContent!, /精选文章/)
+    const toggle = view.container.querySelector<HTMLButtonElement>('[aria-controls="featured-settings"]')!
+    const panel = view.container.querySelector<HTMLElement>('#featured-settings')!
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+    assert.equal(panel.style.display, 'none')
+    toggle.click(); await nextTick()
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+    assert.notEqual(panel.style.display, 'none')
     assert.equal(typeof view.state.clearFeatured, 'function')
     assert.equal(typeof view.state.saveFeatured, 'function')
     assert.deepEqual(view.state.featuredIds, [2, 1])

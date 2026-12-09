@@ -93,19 +93,19 @@ const onLogout = () => {
   <el-container v-else class="layout">
     <el-header class="header">
       <div class="brand">
-        <RouterLink to="/">SudoThink</RouterLink>
+        <RouterLink :to="isAdmin ? '/admin' : '/'"><span class="admin-brand-mark" aria-hidden="true">&gt;_</span>SudoThink</RouterLink>
       </div>
-      <div class="nav">
-        <a :href="PUBLIC_SITE_URL">首页</a>
-        <RouterLink v-if="adminSite && isLoggedIn" to="/articles/new">写文章</RouterLink>
-        <RouterLink v-if="adminSite && isAdmin" to="/admin">管理后台</RouterLink>
+      <nav class="nav" aria-label="管理站点工具">
+        <a v-if="!route.path.startsWith('/admin')" :href="PUBLIC_SITE_URL">博客首页</a>
+        <RouterLink v-if="isAdmin && route.name !== 'article-new' && route.name !== 'admin-articles' && route.name !== 'admin-dashboard'" class="write-link" to="/articles/new">写文章</RouterLink>
+        <RouterLink v-if="isAdmin && !route.path.startsWith('/admin')" to="/admin">管理后台</RouterLink>
         <RouterLink v-if="adminSite && !isLoggedIn" to="/login">登录</RouterLink>
         <template v-if="adminSite && isLoggedIn && user">
-          <span class="user">你好，{{ user.nickname || user.username }}</span>
+          <span class="user" :title="user.nickname || user.username">{{ user.nickname || user.username }}</span>
           <el-button size="small" @click="onLogout">退出</el-button>
         </template>
         <ThemeSwitcher />
-      </div>
+      </nav>
     </el-header>
     <el-main class="app-workspace">
       <RouterView />
@@ -132,8 +132,10 @@ const onLogout = () => {
   min-height: 64px;
   padding: 0 28px;
 }
+.admin-brand-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--el-color-primary-light-9); color: var(--el-text-color-primary); font: 700 16px monospace; }
 .brand a {
-  font-size: 20px;
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 19px;
   font-weight: 700;
   color: var(--el-text-color-primary);
   text-decoration: none;
@@ -150,7 +152,9 @@ const onLogout = () => {
 .nav a.router-link-active {
   color: var(--el-color-primary);
 }
+.nav .write-link { padding: 6px 12px; background: var(--el-text-color-primary); color: var(--el-bg-color); border-radius: 7px; font-weight: 600; }
 .user {
+  max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--el-text-color-regular);
 }
 .footer {
@@ -192,8 +196,10 @@ const onLogout = () => {
   .blog-footer-meta { flex-direction: column; align-items: flex-start; gap: 6px; }
   .header { height: auto; min-height: 60px; padding: 14px 16px; gap: 12px; flex-wrap: wrap; }
   .brand { flex-shrink: 0; }
-  .nav { width: 100%; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+  .nav { margin-left: auto; gap: 8px; flex-wrap: wrap; font-size: 13px; }
   .nav a { white-space: nowrap; }
   .user { display: none; }
+  .nav :deep(.theme-switcher > span), .nav :deep(.theme-switcher-arrow) { display: none; }
+  .nav :deep(.theme-switcher) { min-width: 36px; min-height: 36px; justify-content: center; }
 }
 </style>
